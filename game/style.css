@@ -1,0 +1,45 @@
+/* style.css — the room around the sheet: dark club walls, the canvas centred
+   and scaled to fit while keeping its 16:9 shape. All game art is canvas. */
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: #08131f;
+  color: #d9ecfa;
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  min-height: 100vh;
+}
+
+#stage {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(1100px 620px at 50% 38%, #17334c 0%, #08131f 72%);
+}
+
+#game {
+  width: min(100vw, calc(100vh * 16 / 9));
+  aspect-ratio: 16 / 9;
+  height: auto;
+  border-radius: 14px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(150, 195, 230, 0.25);
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+
+#fallback {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 2px;
+  margin: 0;
+  font-size: 11px;
+  color: rgba(127, 166, 196, 0.0);
+  text-align: center;
+  pointer-events: none;
+}
