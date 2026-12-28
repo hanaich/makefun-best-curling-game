@@ -1,7 +1,8 @@
 # The Last Rock — a curling club championship
 
-[![make.fun](https://img.shields.io/badge/make.fun-best--curling--game-blue)](https://make.fun/bounty/best-curling-game-20261228-2125)
-[![repo](https://img.shields.io/badge/github-hanaich%2Fmakefun--best--curling--game-lightgrey)](https://github.com/hanaich/makefun-best-curling-game)
+[![make.fun bounty](https://make.fun/badge/best-curling-game-20261228-2125.svg)](https://make.fun/bounty/best-curling-game-20261228-2125)
+[![rank](https://make.fun/badge/best-curling-game-20261228-2125/hanaich/makefun-best-curling-game/rank.svg)](https://make.fun/bounty/best-curling-game-20261228-2125)
+[![reward](https://make.fun/badge/best-curling-game-20261228-2125/hanaich/makefun-best-curling-game/reward.svg)](https://make.fun/bounty/best-curling-game-20261228-2125)
 
 You skip **Ember CC** against the **Glacier CC** skip, who reads the ice and
 simulates every candidate shot — draws, guards, freezes, takeouts, raises —
