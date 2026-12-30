@@ -4,12 +4,17 @@
 [![rank](https://make.fun/badge/best-curling-game-20261228-2125/hanaich/makefun-best-curling-game/rank.svg)](https://make.fun/bounty/best-curling-game-20261228-2125)
 [![reward](https://make.fun/badge/best-curling-game-20261228-2125/hanaich/makefun-best-curling-game/reward.svg)](https://make.fun/bounty/best-curling-game-20261228-2125)
 
-You skip **Ember CC** against the **Glacier CC** skip, who reads the ice and
-simulates every candidate shot — draws, guards, freezes, takeouts, raises —
-on the real stone physics before calling it. Eight stones a side per end,
-hammer throws last, guards are protected under the five-rock rule, and a
-blank end keeps the hammer. Four, six or eight ends, three grades of skip,
-extra end if you finish tied.
+You skip **Ember CC** through a whole club: **10 rival skips** on a ladder
+from Pippa Lark to the champion Marta Vane, **6 ice sheets** that each slide
+and curl differently, **12 brush drills** with preset positions scored out
+of 100, **18 named shot calls**, and **2-player local** on one mouse. Every
+rival reads the ice and simulates every candidate shot — draws, guards,
+freezes, takeouts, raises — on the real stone physics of the sheet being
+played before calling it, and each calls a different game: Old Tomas Beck
+guards everything, Rudy Kettner peels, June Castellan freezes, Marta Vane
+has no weak call. Eight stones a side per end, hammer throws last, guards
+are protected under the five-rock rule, and a blank end keeps the hammer.
+Four, six or eight ends, extra end if you finish tied.
 
 ## How it plays
 
@@ -24,6 +29,19 @@ extra end if you finish tied.
 - **Feel** — granite clacks, ice rumble, brush swish and score chimes are
   synthesised live with WebAudio. F fast-forwards, R replays your last shot,
   H is the rulebook, P pauses, M mutes.
+- **Rival ladder** — pick your skip on the menu (or click one in the
+  clubhouse, C). Personality is real: shot taste, execution error, how many
+  ideas they weigh, and how eagerly their brushes go down all differ.
+- **Ice sheets** — Club Night, Fast Pebble, Heavy Frost, Straight as a
+  Ruler, Banana Peel, Championship. Friction, curl and sweep effect change
+  per sheet, so the same delivery finishes somewhere else on each one; the
+  predicted line, the AI and the drills all play the sheet you picked.
+- **Brush drills (B)** — Button Draw, Freeze the Shot, Peel the Guard,
+  Double Trouble, Raise Your Guard, Wick and Roll, Last Rock Steal and
+  five more preset positions, one stone each, scored /100 with stars and a
+  best score kept per drill.
+- **2-player local** — toggle on the menu; Ember and Glacier alternate
+  stones from the same mouse, hammer and all.
 
 Takeouts and draws are both worth playing: guards protect buried counters,
 the hammer hunts twos, and without it you are hunting steals and blanks.
@@ -50,8 +68,9 @@ mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 | `game/src/config.js` | sheet geometry, physics constants, clubs, difficulty grades |
 | `game/src/physics.js` | slide, curl, sweeping effect, stone collisions, shot simulation |
 | `game/src/rules.js` | scoring, five-rock free-guard rule, hog/back lines, hammer, shot calls |
-| `game/src/ai.js` | the Glacier skip: candidate menu, position evaluation, execution error |
-| `game/src/render.js` | sheet, house, stones, brush trail, scoreboard, overlays |
+| `game/src/ai.js` | the rival skip: candidate menu, position evaluation, personality, execution error |
+| `game/src/club.js` | clubhouse roster: 10 rival skips, 6 ice sheets, 12 brush drills + scoring, 18 shot calls |
+| `game/src/render.js` | sheet, house, stones, brush trail, scoreboard, menu, clubhouse, drills, overlays |
 | `game/src/input.js` | keyboard + mouse intents, weight language |
 | `game/src/audio.js` | WebAudio synthesis: rumble, clack, swish, chimes |
 | `game/src/shots.js` | staged screenshot scenes (`?shot=cover` etc.) |
