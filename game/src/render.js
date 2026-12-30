@@ -2,13 +2,16 @@
 // the pebbled sheet from above with its house and lines, granite stones with
 // team handles, the brush trail and brooms while sweeping, the predicted
 // curl line while aiming, and a club scoreboard that always shows the end,
-// the hammer and the score. Overlays (menu, help, end summary, trophy) live
-// here too. It reads game state; it never changes it, except publishing the
+// the hammer and the score. Overlays live here too: the menu (rival ladder
+// and ice-sheet pickers), the clubhouse codex naming every skip, sheet,
+// drill and shot call, the brush-drill board, help, end summary, trophy.
+// It reads game state; it never changes it, except publishing the
 // clickable button rectangles for the input layer.
 
 import { SHEET, TEAMS, WEIGHT, DIFFICULTIES } from './config.js';
 import { weightLabel } from './input.js';
 import { shotRock, inHouse } from './rules.js';
+import { RIVAL_SKIPS, ICE_SHEETS, DRILLS, SHOT_CALLS, clubSummary } from './club.js';
 
 export const SCALE = 48;                 // pixels per metre, uniform
 const ORIGIN_X = 128;                    // screen x of the hack (world x=0)
@@ -99,6 +102,9 @@ export function createRenderer(canvas) {
     sheen.addColorStop(0.5, 'rgba(255,255,255,0)');
     sheen.addColorStop(1, 'rgba(90,140,190,0.16)');
     g.fillStyle = sheen; g.fillRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+    // Each ice sheet has its own cast of light on the pebble.
+    const sheet = ICE_SHEETS[game.sheetIdx ?? 0];
+    if (sheet) { g.fillStyle = sheet.tint; g.fillRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y); }
     // Free guard zone tint between far hog and tee, outside the house.
     const fgA = worldToScreen(SHEET.farHogX, SHEET.halfWidth);
     const fgB = worldToScreen(SHEET.teeX, -SHEET.halfWidth);
@@ -111,6 +117,11 @@ export function createRenderer(canvas) {
     roundRect(g, tl.x, tl.y, br.x - tl.x, br.y - tl.y, 18); g.stroke();
     const fg = worldToScreen((SHEET.farHogX + SHEET.teeX) / 2, SHEET.halfWidth - 0.18);
     text(g, 'FREE GUARD ZONE', fg.x, fg.y, 11, 'rgba(120,90,20,0.75)', 'center', 800);
+    // Sheet name stencilled on the ice by the hack, like a real club rink.
+    if (sheet && game.screen !== 'menu') {
+      const tag = worldToScreen(2.6, SHEET.halfWidth - 0.22);
+      text(g, sheet.name.toUpperCase(), tag.x, tag.y, 12, 'rgba(35,70,105,0.72)', 'left', 900);
+    }
   }
 
   function ring(r, colour) {
@@ -166,7 +177,7 @@ export function createRenderer(canvas) {
     }
     const hog = worldToScreen(SHEET.farHogX, -SHEET.halfWidth + 0.22);
     text(g, 'HOG LINE', hog.x, hog.y, 11, 'rgba(150,40,35,0.8)', 'center', 800);
-    if (game.screen === 'aim' && game.turnTeam === 0) {
+    if (game.screen === 'aim' && (game.turnTeam === 0 || game.twoPlayer)) {
       const hint = worldToScreen(SHEET.hackX + 1.6, -SHEET.halfWidth + 0.25);
       text(g, 'you deliver from the hack →', hint.x, hint.y, 13, 'rgba(40,70,100,0.75)', 'left', 700);
     }
@@ -340,18 +351,22 @@ export function createRenderer(canvas) {
     text(g, 'THE LAST ROCK', 48, 40, 21, '#ffd166', 'left', 900);
     text(g, 'curling club championship', 48, 66, 13, '#9fc3de', 'left', 600);
     // Ember side
-    text(g, 'EMBER (you)', 330, 36, 16, TEAMS[0].light, 'center', 900);
+    text(g, game.twoPlayer ? 'EMBER (P1)' : 'EMBER (you)', 330, 36, 16, TEAMS[0].light, 'center', 900);
     text(g, String(game.scores[0]), 330, 72, 40, '#ffffff', 'center', 900);
     if (game.hammer === 0) { drawHammerIcon(408, 52, TEAMS[0].colour); text(g, 'HAMMER', 408, 84, 10, '#ffd166', 'center', 900); }
     // Centre: end
     g.fillStyle = 'rgba(255,209,102,0.14)';
     roundRect(g, 548, 24, 184, 68, 10); g.fill();
-    text(g, game.extraEnd ? 'EXTRA END' : `END ${game.end} / ${game.endsTotal}`, 640, 46, 24, '#ffd166', 'center', 900);
+    text(g, game.mode === 'drill' ? `DRILL ${game.drillIdx + 1} / ${DRILLS.length}`
+      : game.extraEnd ? 'EXTRA END' : `END ${game.end} / ${game.endsTotal}`,
+      640, 46, 24, '#ffd166', 'center', 900);
     const shot = shotRock(game.stones);
     text(g, shot ? `${TEAMS[shot.team].name} lying ${shot.count}` : 'house is empty',
       640, 76, 15, '#eaf4fc', 'center', 700);
-    // Glacier side
-    text(g, 'GLACIER (AI)', 950, 36, 16, TEAMS[1].light, 'center', 900);
+    // Rival side: the named skip in the chair (or player two).
+    const rivalName = game.twoPlayer ? 'GLACIER (P2)'
+      : RIVAL_SKIPS[game.rivalIdx ?? 9].name.toUpperCase();
+    text(g, rivalName, 950, 36, 16, TEAMS[1].light, 'center', 900);
     text(g, String(game.scores[1]), 950, 72, 40, '#ffffff', 'center', 900);
     if (game.hammer === 1) { drawHammerIcon(872, 52, TEAMS[1].colour); text(g, 'HAMMER', 872, 84, 10, '#ffd166', 'center', 900); }
     // Stones remaining pips under each score.
@@ -363,8 +378,10 @@ export function createRenderer(canvas) {
         g.beginPath(); g.arc(centreX - 52 + i * 15, 93, 5, 0, Math.PI * 2); g.fill();
       }
     }
-    text(g, DIFFICULTIES[game.difficultyIdx].label, 1232, 40, 15, '#9fc3de', 'right', 900);
-    text(g, game.muted ? 'muted (M)' : 'sound on (M)', 1232, 66, 12, '#7fa6c4', 'right', 600);
+    const sheet = ICE_SHEETS[game.sheetIdx ?? 0];
+    text(g, sheet ? sheet.name : DIFFICULTIES[game.difficultyIdx].label, 1232, 40, 14, '#9fc3de', 'right', 900);
+    text(g, game.mode === 'drill' ? `brush drill ${game.drillIdx + 1}/${DRILLS.length}`
+      : game.muted ? 'muted (M)' : 'sound on (M)', 1232, 66, 12, '#7fa6c4', 'right', 600);
   }
 
   function drawControlBar(game) {
@@ -418,7 +435,9 @@ export function createRenderer(canvas) {
   function drawSlideControls(game) {
     const s = game.delivered;
     const speed = s ? Math.hypot(s.vx, s.vy) : 0;
-    text(g, game.turnTeam === 0 ? 'YOUR STONE IS SLIDING' : 'GLACIER STONE SLIDING',
+    const human = game.turnTeam === 0 || game.twoPlayer;
+    text(g, human ? `${TEAMS[game.turnTeam].name} STONE SLIDING — SWEEP IT HOME`
+      : `${RIVAL_SKIPS[game.rivalIdx ?? 9].name.toUpperCase()}'S STONE SLIDING`,
       48, 612, 17, '#ffd166', 'left', 900);
     // Speed bar: feel the weight you threw.
     const x = 48, y = 634, w = 520;
@@ -426,7 +445,7 @@ export function createRenderer(canvas) {
     g.fillStyle = '#6ec1e4';
     roundRect(g, x, y, w * Math.min(1, speed / WEIGHT.max), 18, 8); g.fill();
     text(g, `${speed.toFixed(1)} m/s`, x + w + 14, y + 9, 15, '#eaf4fc', 'left', 800);
-    if (game.turnTeam === 0) {
+    if (human) {
       button(game, 'sweep', 700, 592, 250, 74, game.sweeping ? 'SWEEPING!' : 'HOLD TO SWEEP', {
         fill: game.sweeping ? '#0b7a99' : '#1d4a63', size: 21, colour: '#ffffff',
       });
@@ -440,6 +459,18 @@ export function createRenderer(canvas) {
   }
 
   function drawIdleControls(game) {
+    if (game.screen === 'drillDone') {
+      const best = game.drillBest[game.drillIdx] || 0;
+      const mastered = Object.values(game.drillBest).filter((v) => v >= 90).length;
+      button(game, 'drill-retry', 48, 612, 190, 50, 'THROW IT AGAIN', { size: 15 });
+      button(game, 'drill-next', 254, 612, 220, 50,
+        `NEXT DRILL: ${DRILLS[(game.drillIdx + 1) % DRILLS.length].name.toUpperCase()}`, { size: 14 });
+      button(game, 'drills', 490, 612, 190, 50, 'ALL 12 DRILLS (B)', { size: 15 });
+      button(game, 'back-menu', 696, 612, 170, 50, 'CLUB MENU (N)', { size: 15 });
+      text(g, `best on this drill ${best}/100 · drills mastered ${mastered}/${DRILLS.length} · SPACE = next drill`,
+        48, 686, 14, '#9fc3de', 'left', 600);
+      return;
+    }
     button(game, 'help', 48, 612, 170, 50, 'HOW TO PLAY (H)', { size: 15 });
     button(game, 'restart', 234, 612, 170, 50, 'NEW MATCH (N)', { size: 15 });
     button(game, 'pause', 420, 612, 150, 50, game.paused ? 'RESUME (P)' : 'PAUSE (P)', { size: 15 });
@@ -457,33 +488,136 @@ export function createRenderer(canvas) {
 
   function drawMenu(game) {
     g.fillStyle = 'rgba(5,14,24,0.55)'; g.fillRect(0, 0, 1280, 720);
-    panel(290, 96, 700, 528);
-    text(g, 'THE LAST ROCK', 640, 168, 58, '#ffd166', 'center', 900);
-    text(g, 'a curling club championship', 640, 210, 20, '#b9d6ec', 'center', 600);
+    panel(240, 78, 800, 564);
+    text(g, 'THE LAST ROCK', 640, 132, 52, '#ffd166', 'center', 900);
+    text(g, 'a curling club championship', 640, 168, 19, '#b9d6ec', 'center', 600);
     // Two stones flanking the title.
-    drawStone({ team: 0, x: 4.2, y: 2.35, rot: 0.4 }, game);
-    drawStone({ team: 1, x: 18.6, y: 2.35, rot: -0.5 }, game);
-    text(g, 'You skip Ember CC against the Glacier skip, who reads the ice', 640, 252, 16.5, '#eaf4fc', 'center', 600);
-    text(g, 'and simulates every shot before calling it. Eight stones a side,', 640, 276, 16.5, '#eaf4fc', 'center', 600);
-    text(g, 'hammer last, guards protected for five rocks. Win more ends.', 640, 300, 16.5, '#eaf4fc', 'center', 600);
-    text(g, 'MATCH LENGTH', 640, 344, 13, '#9fc3de', 'center', 800);
+    drawStone({ team: 0, x: 3.4, y: 2.5, rot: 0.4 }, game);
+    drawStone({ team: 1, x: 19.4, y: 2.5, rot: -0.5 }, game);
+    text(g, clubSummary(), 640, 198, 16, '#ffd166', 'center', 800);
+    text(g, 'Eight stones a side, hammer last, guards protected for five rocks.', 640, 224, 15.5, '#eaf4fc', 'center', 600);
+
+    // Rival ladder picker: ten named skips, each calling a different game.
+    const rival = RIVAL_SKIPS[game.rivalIdx ?? 9];
+    text(g, `RIVAL SKIP  ${(game.rivalIdx ?? 9) + 1}/${RIVAL_SKIPS.length}`, 640, 262, 13, '#9fc3de', 'center', 800);
+    button(game, 'rival-prev', 330, 278, 52, 48, '‹', { size: 26 });
+    button(game, 'rival-next', 898, 278, 52, 48, '›', { size: 26 });
+    text(g, `${rival.name} · ${rival.club} · ${rival.grade}`, 640, 294, 21, '#ffffff', 'center', 900);
+    text(g, rival.style, 640, 318, 14.5, '#b9d6ec', 'center', 600);
+    // Ladder pips: friendly at the left, the champion at the right.
+    RIVAL_SKIPS.forEach((r, i) => {
+      g.fillStyle = i === (game.rivalIdx ?? 9) ? '#ffd166' : 'rgba(159,195,222,0.35)';
+      g.beginPath(); g.arc(640 - 99 + i * 22, 340, i === (game.rivalIdx ?? 9) ? 6 : 4, 0, Math.PI * 2); g.fill();
+    });
+
+    // Ice sheet picker: friction and curl genuinely change per sheet.
+    const sheet = ICE_SHEETS[game.sheetIdx ?? 0];
+    text(g, `ICE SHEET  ${(game.sheetIdx ?? 0) + 1}/${ICE_SHEETS.length}`, 640, 372, 13, '#9fc3de', 'center', 800);
+    button(game, 'sheet-prev', 330, 386, 52, 44, '‹', { size: 24 });
+    button(game, 'sheet-next', 898, 386, 52, 44, '›', { size: 24 });
+    text(g, sheet.name, 640, 400, 19, '#ffffff', 'center', 900);
+    text(g, sheet.blurb, 640, 424, 14, '#b9d6ec', 'center', 600);
+
+    // Match length + two-player toggle on one row.
     [4, 6, 8].forEach((n, i) => {
-      button(game, `ends-${n}`, 470 + i * 122, 360, 106, 46, `${n} ends`, { active: game.endsTotal === n, size: 17 });
+      button(game, `ends-${n}`, 330 + i * 112, 448, 100, 44, `${n} ends`,
+        { active: game.endsTotal === n, size: 16 });
     });
-    text(g, 'GLACIER SKIP', 640, 438, 13, '#9fc3de', 'center', 800);
-    DIFFICULTIES.forEach((d, i) => {
-      button(game, `diff-${i}`, 352 + i * 198, 454, 182, 46, d.label, { active: game.difficultyIdx === i, size: 16 });
+    button(game, 'two-player', 678, 448, 272, 44,
+      game.twoPlayer ? '2-PLAYER LOCAL: ON' : '2-PLAYER LOCAL: OFF',
+      { active: game.twoPlayer, size: 15 });
+
+    button(game, 'start', 330, 510, 300, 58, 'STEP ON THE ICE', {
+      fill: '#b5342c', stroke: '#ffb3a3', size: 21, colour: '#ffffff',
     });
-    text(g, DIFFICULTIES[game.difficultyIdx].blurb, 640, 522, 14, '#7fa6c4', 'center', 600);
-    button(game, 'start', 470, 544, 340, 60, 'STEP ON THE ICE', {
-      fill: '#b5342c', stroke: '#ffb3a3', size: 22, colour: '#ffffff',
+    button(game, 'clubhouse', 646, 510, 146, 58, 'CLUBHOUSE (C)', { size: 15 });
+    button(game, 'drills', 804, 510, 146, 58, 'BRUSH DRILLS (B)', { size: 14 });
+    text(g, 'SPACE starts · H how to play · every rival simulates its calls on the real physics',
+      640, 596, 13, '#7fa6c4', 'center', 600);
+  }
+
+  // The clubhouse codex: every rival, sheet, drill and shot call named on
+  // one board. Clicking a rival or sheet picks it for the next match.
+  function drawClubhouse(game) {
+    g.fillStyle = 'rgba(5,14,24,0.78)'; g.fillRect(0, 0, 1280, 720);
+    panel(36, 36, 1208, 648);
+    text(g, 'THE CLUBHOUSE', 640, 74, 34, '#ffd166', 'center', 900);
+    text(g, clubSummary(), 640, 104, 16, '#b9d6ec', 'center', 700);
+
+    // Left: the rival ladder, champion at the bottom.
+    text(g, 'RIVAL SKIPS — click to challenge', 76, 140, 15, '#ffd166', 'left', 900);
+    RIVAL_SKIPS.forEach((r, i) => {
+      const y = 168 + i * 44;
+      const active = i === (game.rivalIdx ?? 9);
+      if (active) {
+        g.fillStyle = 'rgba(255,209,102,0.14)';
+        roundRect(g, 64, y - 19, 520, 40, 9); g.fill();
+      }
+      g.fillStyle = TEAMS[1].colour;
+      g.beginPath(); g.arc(88, y, 9, 0, Math.PI * 2); g.fill();
+      text(g, `${i + 1}. ${r.name}`, 108, y - 8, 16, active ? '#ffd166' : '#ffffff', 'left', 900);
+      text(g, `${r.club} · ${r.grade} · ${r.style}`, 108, y + 11, 12.5, '#9fc3de', 'left', 600);
+      game.buttons.push({ id: `rival-${i}`, x: 64, y: y - 19, w: 520, h: 40 });
     });
+
+    // Middle: ice sheets with their slide/curl character.
+    text(g, 'ICE SHEETS — click to play it', 624, 140, 15, '#ffd166', 'left', 900);
+    ICE_SHEETS.forEach((s, i) => {
+      const y = 168 + i * 58;
+      const active = i === (game.sheetIdx ?? 0);
+      if (active) {
+        g.fillStyle = 'rgba(255,209,102,0.14)';
+        roundRect(g, 612, y - 22, 292, 52, 9); g.fill();
+      }
+      text(g, s.name, 628, y - 10, 15.5, active ? '#ffd166' : '#ffffff', 'left', 900);
+      const slide = s.frictionMul < 0.95 ? 'fast slide' : s.frictionMul > 1.08 ? 'heavy slide' : 'true slide';
+      const bend = s.curlMul > 1.35 ? 'wild curl' : s.curlMul > 1.1 ? 'keen curl'
+        : s.curlMul < 0.7 ? 'barely curls' : 'honest curl';
+      text(g, `${slide} · ${bend}`, 628, y + 10, 12.5, '#9fc3de', 'left', 600);
+      game.buttons.push({ id: `sheet-${i}`, x: 612, y: y - 22, w: 292, h: 52 });
+    });
+    text(g, 'BRUSH DRILLS', 624, 504, 15, '#ffd166', 'left', 900);
+    text(g, '12 preset positions, one stone each, scored /100:', 624, 526, 12.5, '#eaf4fc', 'left', 600);
+    for (let row = 0; row < 4; row++) {
+      text(g, DRILLS.slice(row * 3, row * 3 + 3).map((d) => d.name).join(' · '),
+        624, 548 + row * 19, 11.5, '#9fc3de', 'left', 600);
+    }
+    button(game, 'drills', 624, 630, 200, 40, 'OPEN DRILLS (B)', { size: 14 });
+
+    // Right: the eighteen shot calls.
+    text(g, 'SHOT CALLS', 940, 140, 15, '#ffd166', 'left', 900);
+    SHOT_CALLS.forEach(([name], i) => {
+      text(g, `• ${name}`, 940, 166 + i * 25, 14, '#eaf4fc', 'left', 700);
+    });
+    button(game, 'back-menu', 940, 630, 200, 40, 'BACK (ESC)', { size: 15 });
+  }
+
+  // The drill board: twelve named positions, best score kept per drill.
+  function drawDrills(game) {
+    g.fillStyle = 'rgba(5,14,24,0.78)'; g.fillRect(0, 0, 1280, 720);
+    panel(96, 56, 1088, 608);
+    text(g, 'BRUSH DRILLS', 640, 100, 36, '#ffd166', 'center', 900);
+    const mastered = Object.values(game.drillBest).filter((v) => v >= 90).length;
+    text(g, `one stone per drill, scored /100 — mastered ${mastered}/${DRILLS.length} · played on ${ICE_SHEETS[game.sheetIdx ?? 0].name}`,
+      640, 132, 15, '#b9d6ec', 'center', 600);
+    DRILLS.forEach((d, i) => {
+      const col = i % 3, row = Math.floor(i / 3);
+      const x = 136 + col * 352, y = 160 + row * 108;
+      const best = game.drillBest[i];
+      button(game, `drill-${i}`, x, y, 328, 92, '', { size: 15 });
+      text(g, `${i + 1}. ${d.name}`, x + 18, y + 24, 18, '#ffffff', 'left', 900);
+      text(g, d.brief, x + 18, y + 50, 12.5, '#9fc3de', 'left', 600);
+      text(g, best === undefined ? 'not thrown yet'
+        : `best ${best}/100 ${'★'.repeat(best >= 90 ? 3 : best >= 65 ? 2 : best >= 35 ? 1 : 0)}`,
+        x + 18, y + 74, 13, best >= 90 ? '#ffd166' : '#7fa6c4', 'left', 800);
+    });
+    button(game, 'back-menu', 520, 604, 240, 46, 'BACK TO MENU (ESC)', { size: 15 });
   }
 
   function drawHelp(game) {
     g.fillStyle = 'rgba(5,14,24,0.72)'; g.fillRect(0, 0, 1280, 720);
-    panel(240, 70, 800, 580);
-    text(g, 'HOW TO PLAY', 640, 118, 34, '#ffd166', 'center', 900);
+    panel(240, 44, 800, 632);
+    text(g, 'HOW TO PLAY', 640, 88, 34, '#ffd166', 'center', 900);
     const lines = [
       ['AIM', 'Move the mouse to place the skip’s broom. Q/E nudge. The dotted line is the curl your stone will take.'],
       ['WEIGHT', 'W/S or mouse wheel. Guard weight stops in front, draw weight reaches the house, takeout weight removes stones.'],
@@ -494,13 +628,15 @@ export function createRenderer(canvas) {
       ['FIVE-ROCK RULE', 'For the first five stones, guards in the gold zone cannot be removed. Peel them after that.'],
       ['HOG LINE', 'Your stone must cross the far red hog line or it is removed. Through the back line is gone too.'],
       ['KEYS', 'F fast-forward · R replay last shot · P pause · H help · M mute · N new match'],
+      ['CLUB', 'C clubhouse codex (10 rival skips, 6 ice sheets, 18 shot calls) · B brush drills (12 scored positions)'],
+      ['2-PLAYER', 'Toggle on the menu: Ember and Glacier both throw from the same mouse, alternating stones.'],
     ];
     lines.forEach(([head, body], i) => {
-      const y = 168 + i * 50;
+      const y = 134 + i * 43;
       text(g, head, 292, y, 15, '#ffd166', 'left', 900);
-      text(g, body, 292, y + 21, 14.5, '#eaf4fc', 'left', 500);
+      text(g, body, 292, y + 20, 14, '#eaf4fc', 'left', 500);
     });
-    button(game, 'close-help', 530, 596, 220, 44, 'BACK TO THE ICE', { size: 16 });
+    button(game, 'close-help', 530, 616, 220, 44, 'BACK TO THE ICE', { size: 16 });
   }
 
   function drawScoreTable(game, cx, cy) {
@@ -551,8 +687,11 @@ export function createRenderer(canvas) {
     g.fillStyle = 'rgba(5,14,24,0.6)'; g.fillRect(0, 0, 1280, 720);
     panel(250, 130, 780, 460);
     const won = game.scores[0] > game.scores[1];
-    text(g, won ? 'EMBER TAKE THE CLUB TITLE!' : 'GLACIER KEEP THE TROPHY',
-      640, 196, 38, won ? '#ffd166' : '#a9d4ff', 'center', 900);
+    const rival = RIVAL_SKIPS[game.rivalIdx ?? 9];
+    text(g, game.twoPlayer
+      ? (won ? 'EMBER (P1) TAKE THE CLUB TITLE!' : 'GLACIER (P2) TAKE THE CLUB TITLE!')
+      : won ? `EMBER BEAT ${rival.name.toUpperCase()}!` : `${rival.name.toUpperCase()} KEEPS THE TROPHY`,
+      640, 196, 36, won ? '#ffd166' : '#a9d4ff', 'center', 900);
     text(g, `final score  ${game.scores[0]} — ${game.scores[1]}`, 640, 240, 22, '#ffffff', 'center', 800);
     // A little trophy of stacked stones.
     drawStone({ team: won ? 0 : 1, x: 10.6, y: 2.1, rot: 0.3 }, game);
@@ -566,17 +705,30 @@ export function createRenderer(canvas) {
     });
   }
 
+  // Gold target ring for rest-near drills, so the spot reads at a glance.
+  function drawDrillTarget(game) {
+    if (game.mode !== 'drill') return;
+    const goal = DRILLS[game.drillIdx].goal;
+    if (goal.kind !== 'restNear') return;
+    const p = worldToScreen(goal.x, goal.y);
+    g.strokeStyle = 'rgba(245,185,33,0.95)'; g.lineWidth = 3; g.setLineDash([7, 6]);
+    g.beginPath(); g.arc(p.x, p.y, goal.full * SCALE, 0, Math.PI * 2); g.stroke();
+    g.setLineDash([]);
+    text(g, 'TARGET', p.x, p.y - goal.full * SCALE - 12, 11, '#8a6108', 'center', 900);
+  }
+
   function draw(game) {
     game.buttons = [];
     drawBackdrop();
     drawSheet(game);
+    drawDrillTarget(game);
     drawTraces(game);
     drawBrushTrail(game);
     const sorted = [...game.stones].filter((s) => !s.out).sort((a, b) => a.y - b.y);
     for (const s of sorted) drawStone(s, game);
     drawImpactFx(game);
-    if (game.screen === 'aim' && game.turnTeam === 0) {
-      drawStone({ team: 0, x: SHEET.hackX, y: 0, rot: game.aim.turn * 0.5 }, game);
+    if (game.screen === 'aim' && (game.turnTeam === 0 || game.twoPlayer)) {
+      drawStone({ team: game.turnTeam, x: SHEET.hackX, y: 0, rot: game.aim.turn * 0.5 }, game);
     }
     if (game.banner && game.time < game.banner.until) {
       const a = Math.min(1, (game.banner.until - game.time) / 0.4);
@@ -593,6 +745,8 @@ export function createRenderer(canvas) {
     drawScoreboard(game);
     drawControlBar(game);
     if (game.screen === 'menu') drawMenu(game);
+    if (game.screen === 'clubhouse') drawClubhouse(game);
+    if (game.screen === 'drills') drawDrills(game);
     if (game.showHelp) drawHelp(game);
     if (game.screen === 'endSummary') drawEndSummary(game);
     if (game.screen === 'matchEnd') drawMatchEnd(game);

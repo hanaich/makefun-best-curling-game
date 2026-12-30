@@ -1,12 +1,14 @@
-// ai.js — the Glacier skip. It does not follow a script: for every delivery
+// ai.js — the rival skip. It does not follow a script: for every delivery
 // it builds a menu of candidate shots a real skip would call (draws to
 // spots in the house, guards, freezes, takeouts on every opposing stone,
-// raises), simulates each one on the real physics, grades the position it
-// leaves behind, and calls the best. Difficulty is how wide its execution
-// error is and how much of the menu it bothers to read.
+// raises), simulates each one on the real physics of the sheet being
+// played, grades the position it leaves behind, and calls the best. Which
+// rival from the club.js ladder is sitting in the chair shapes the call:
+// taste biases (the guard-lover, the peeler, the freezer), execution
+// error, and how eagerly its brushes go down.
 
 import { SHEET, WEIGHT } from './config.js';
-import { simulateShot, emptyIceRest } from './physics.js';
+import { simulateShot, emptyIceRest, CLUB_ICE } from './physics.js';
 import { scoreEnd, inHouse, inFreeGuardZone, distToButton, liveStones } from './rules.js';
 
 // Grade a resting position from `team`'s chair. Points on the board matter
@@ -46,10 +48,10 @@ export function evaluatePosition(stones, team, ctx) {
 
 // Solve an aim angle so a stone of `weight` and `turn` finishes near
 // (targetX, targetY) on empty ice. Two Newton-ish nudges on the simulator.
-function aimAt(targetX, targetY, weight, turn) {
+function aimAt(targetX, targetY, weight, turn, ice) {
   let angle = Math.atan2(targetY, targetX - SHEET.hackX);
   for (let i = 0; i < 3; i++) {
-    const { shot } = simulateShot([], 0, angle, weight, turn);
+    const { shot } = simulateShot([], 0, angle, weight, turn, 0, ice);
     const errY = targetY - shot.y;
     if (Math.abs(errY) < 0.02) break;
     angle += errY / Math.max(shot.x, 6);
@@ -57,25 +59,26 @@ function aimAt(targetX, targetY, weight, turn) {
   return angle;
 }
 
-function weightForX(targetX, turn) {
-  // Binary-search the release speed whose empty-ice rest is targetX.
+function weightForX(targetX, turn, ice) {
+  // Binary-search the release speed whose empty-ice rest is targetX, on
+  // this sheet: heavy frost needs a firmer throw for the same spot.
   let lo = WEIGHT.min, hi = WEIGHT.max;
   for (let i = 0; i < 14; i++) {
     const mid = (lo + hi) / 2;
-    if (emptyIceRest(mid, turn).x < targetX) lo = mid; else hi = mid;
+    if (emptyIceRest(mid, turn, ice).x < targetX) lo = mid; else hi = mid;
   }
   return (lo + hi) / 2;
 }
 
 // The skip's menu. Each candidate is { kind, angle, weight, turn, label }.
-export function candidateShots(stones, team, ctx) {
+export function candidateShots(stones, team, ctx, ice = CLUB_ICE) {
   const opp = 1 - team;
   const live = liveStones(stones);
   const menu = [];
   const add = (kind, label, targetX, targetY, weightMul = 1) => {
     for (const turn of [1, -1]) {
-      const weight = Math.min(WEIGHT.max, weightForX(targetX, turn) * weightMul);
-      menu.push({ kind, label, turn, weight, angle: aimAt(targetX, targetY, weight, turn) });
+      const weight = Math.min(WEIGHT.max, weightForX(targetX, turn, ice) * weightMul);
+      menu.push({ kind, label, turn, weight, angle: aimAt(targetX, targetY, weight, turn, ice) });
     }
   };
   // Draws: button, top four, back of the house, and the wings.
@@ -97,7 +100,7 @@ export function candidateShots(stones, team, ctx) {
         for (const w of [WEIGHT.takeout, WEIGHT.takeout + 1.1, WEIGHT.draw + 1.2]) {
           menu.push({
             kind: 'takeout', label: 'takeout', turn, weight: w,
-            angle: aimAt(s.x, s.y, w, turn),
+            angle: aimAt(s.x, s.y, w, turn, ice),
           });
         }
       }
@@ -105,7 +108,7 @@ export function candidateShots(stones, team, ctx) {
       for (const turn of [1, -1]) {
         menu.push({
           kind: 'peel', label: 'peel the guard', turn, weight: WEIGHT.takeout + 0.6,
-          angle: aimAt(s.x, s.y, WEIGHT.takeout + 0.6, turn),
+          angle: aimAt(s.x, s.y, WEIGHT.takeout + 0.6, turn, ice),
         });
       }
     }
@@ -114,7 +117,7 @@ export function candidateShots(stones, team, ctx) {
   for (const s of live.filter((t) => t.team === team && inFreeGuardZone(t))) {
     for (const turn of [1, -1]) {
       const w = WEIGHT.draw + 0.7;
-      menu.push({ kind: 'raise', label: 'raise the guard', turn, weight: w, angle: aimAt(s.x, s.y, w, turn) });
+      menu.push({ kind: 'raise', label: 'raise the guard', turn, weight: w, angle: aimAt(s.x, s.y, w, turn, ice) });
     }
   }
   return menu;
@@ -127,14 +130,16 @@ function gauss(rng) {
   return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
 }
 
-// Call the shot: simulate the menu, keep the best few, then execute with
-// the grade's execution error. Also decides a sweep plan: the brushes go
-// down when the stone is light or curling away from the called line.
-export function chooseShot(stones, team, ctx, difficulty, rng = Math.random) {
-  const menu = candidateShots(stones, team, ctx);
+// Call the shot: simulate the menu on this sheet, keep the best few, then
+// execute with the rival's execution error. The rival's taste (club.js)
+// tilts close decisions toward its personality — Tomas guards, Rudy peels,
+// June freezes — without ever overriding a clearly better position.
+// Also decides a sweep plan from how eager this rival's brushes are.
+export function chooseShot(stones, team, ctx, difficulty, rng = Math.random, rival = null, ice = CLUB_ICE) {
+  const menu = candidateShots(stones, team, ctx, ice);
   const graded = [];
   for (const cand of menu) {
-    const { stones: after } = simulateShot(stones, team, cand.angle, cand.weight, cand.turn);
+    const { stones: after } = simulateShot(stones, team, cand.angle, cand.weight, cand.turn, 0, ice);
     let value = evaluatePosition(after, team, ctx);
     // Small taste bonuses so the skip plays like a skip, not a calculator:
     // guards early with hammer, aggression when chasing a steal.
@@ -142,18 +147,28 @@ export function chooseShot(stones, team, ctx, difficulty, rng = Math.random) {
     if (cand.kind === 'takeout' && !ctx.hasHammer && ctx.stonesLeft <= 3) value += 0.08;
     if (cand.kind === 'draw' && ctx.stonesLeft === 1 && ctx.hasHammer) value += 0.05;
     if (cand.kind === 'freeze' && ctx.stonesLeft <= 2) value += 0.06; // late freeze, hard to answer
+    // Personality, scaled to matter: a guard-lover really does guard
+    // where a peeler reaches for heavy weight, in the same position.
+    if (rival && rival.taste[cand.kind]) value += rival.taste[cand.kind] * 2.2;
     graded.push({ ...cand, value });
   }
   graded.sort((a, b) => b.value - a.value);
   // Club skips sometimes call the second-best idea. World skips do not.
-  const pool = graded.slice(0, difficulty.id === 'club' ? 5 : difficulty.id === 'provincial' ? 2 : 1);
+  const poolSize = rival ? rival.pool
+    : difficulty.id === 'club' ? 5 : difficulty.id === 'provincial' ? 2 : 1;
+  const pool = graded.slice(0, poolSize);
   const pick = pool[Math.floor(rng() * pool.length)] || graded[0];
+  const aimSigma = rival ? rival.aimSigma : difficulty.aimSigma;
+  const weightSigma = rival ? rival.weightSigma : difficulty.weightSigma;
+  const softShot = pick.kind === 'draw' || pick.kind === 'guard' || pick.kind === 'freeze';
   return {
     kind: pick.kind,
     label: pick.label,
     turn: pick.turn,
-    angle: pick.angle + gauss(rng) * difficulty.aimSigma,
-    weight: Math.max(WEIGHT.min, Math.min(WEIGHT.max, pick.weight + gauss(rng) * difficulty.weightSigma)),
-    sweep: pick.kind === 'draw' || pick.kind === 'guard' || pick.kind === 'freeze',
+    angle: pick.angle + gauss(rng) * aimSigma,
+    weight: Math.max(WEIGHT.min, Math.min(WEIGHT.max, pick.weight + gauss(rng) * weightSigma)),
+    // Eager sweepers brush even firm draws; lazy ones only guard weight.
+    sweep: softShot || (rival !== null && rival.sweep >= 0.85 && pick.kind === 'raise'),
+    sweepEagerness: rival ? rival.sweep : 0.6,
   };
 }

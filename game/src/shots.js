@@ -1,10 +1,13 @@
 // shots.js — staged scenes for the entry screenshots, reached with
-// ?shot=cover|aim|takeout|score. Each scene is a real mid-match position
+// ?shot=cover|aim|clubhouse|takeout|score. Each scene is a real position
 // built from the game's own stones and state, then frozen: the screenshot
-// is an honest render of the game exactly as a player sees it.
+// is an honest render of the game exactly as a player sees it. The match
+// scenes are set against the champion, Marta Vane, on the Championship
+// Sheet, so the scoreboard names the rival and the ice being played.
 
 import { SHEET } from './config.js';
 import { makeStone, simulateShot } from './physics.js';
+import { ICE_SHEETS } from './club.js';
 
 function stone(team, x, y, rot = 0) {
   const s = makeStone(team, x, y);
@@ -14,6 +17,10 @@ function stone(team, x, y, rot = 0) {
 
 function baseMatch(game, end, scores, hammer, endScores) {
   game.screen = 'slide';
+  game.mode = 'match';
+  game.twoPlayer = false;
+  game.rivalIdx = 9;   // Marta Vane, the champion
+  game.sheetIdx = 5;   // Championship Sheet
   game.end = end;
   game.endsTotal = 6;
   game.scores = scores;
@@ -52,8 +59,8 @@ function coverScene(game) {
     game.brushTrail.push({ x: 4.2 + t * 9.85, y: 1.95 - t * 0.95 + Math.sin(t * 2.6) * 0.06 });
   }
   game.lastTrace = game.brushTrail;
-  game.headline = 'End 5 — Ember lying two, hammer still to come';
-  game.subline = 'the draw is curling behind the centre guard — sweep it home!';
+  game.headline = 'End 5 vs Marta Vane — Ember lying two, hammer still to come';
+  game.subline = 'Championship Sheet: the draw curls behind her centre guard — sweep it home!';
   game.banner = { text: 'SWEEP IT HOME!', until: 99 };
 }
 
@@ -64,7 +71,8 @@ function aimScene(game) {
   game.screen = 'aim';
   game.thrownBy = [3, 3];
   game.turnTeam = 0;
-  game.aim = { angle: -0.07, weight: 6.4, turn: 1 };
+  // Championship ice is fast: draw weight here is a touch lighter.
+  game.aim = { angle: -0.07, weight: 6.15, turn: 1 };
   game.stones = [
     stone(1, 16.3, -0.1, 0.2),
     stone(0, 17.0, 1.2, -0.6),
@@ -73,8 +81,9 @@ function aimScene(game) {
     stone(1, SHEET.teeX + 1.35, -1.05, -0.3),
     stone(0, SHEET.teeX - 1.55, 1.2, 0.5),
   ];
-  game.predicted = simulateShot(game.stones, 0, game.aim.angle, game.aim.weight, game.aim.turn);
-  game.headline = 'Your shot — draw around the guard for shot rock';
+  game.predicted = simulateShot(game.stones, 0, game.aim.angle, game.aim.weight,
+    game.aim.turn, 0, ICE_SHEETS[game.sheetIdx]);
+  game.headline = 'Your shot vs Marta Vane — draw around the guard for shot rock';
   game.subline = 'mouse places the broom · W/S weight · A/D handle turn · SPACE delivers';
 }
 
@@ -104,7 +113,7 @@ function takeoutScene(game) {
     const t = i / 20;
     game.lastTrace.push({ x: 4 + t * (SHEET.teeX - 4.8), y: 0.75 - t * 0.47 });
   }
-  game.headline = 'TAKEOUT — Glacier shot rock is on its way out!';
+  game.headline = "TAKEOUT — Marta Vane's shot rock is on its way out!";
   game.subline = 'hit and stay: Ember will lie two with the hammer to come';
   game.banner = { text: 'TAKEOUT!', until: 99 };
 }
@@ -132,9 +141,33 @@ function scoreScene(game) {
   game.subline = 'Ember score two with the hammer';
 }
 
+// Clubhouse: the codex board naming all ten rival skips, six ice sheets,
+// twelve brush drills and eighteen shot calls — with a few drills already
+// mastered, the way a returning player's board looks.
+function clubhouseScene(game) {
+  baseMatch(game, 1, [0, 0], 0, [[], []]);
+  game.screen = 'clubhouse';
+  game.thrownBy = [0, 0];
+  game.turnTeam = 0;
+  game.stones = [];
+  game.drillBest = { 0: 96, 1: 88, 3: 92, 6: 100, 7: 74 };
+  game.headline = 'The clubhouse — pick your rival and your ice';
+  game.subline = 'ten skips from Pippa Lark to Marta Vane, six sheets, twelve drills';
+}
+
+// Drill board: the twelve scored positions with a few bests already set.
+function drillsScene(game) {
+  clubhouseScene(game);
+  game.screen = 'drills';
+  game.headline = 'Brush drills — one stone, scored /100';
+  game.subline = 'pick a position and throw it';
+}
+
 export function applyShotScene(game, name) {
   if (name === 'cover') coverScene(game);
   else if (name === 'aim') aimScene(game);
+  else if (name === 'clubhouse') clubhouseScene(game);
+  else if (name === 'drills') drillsScene(game);
   else if (name === 'takeout') takeoutScene(game);
   else if (name === 'score') scoreScene(game);
   else return false;

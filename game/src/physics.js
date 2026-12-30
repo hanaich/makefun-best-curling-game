@@ -27,22 +27,32 @@ export function launch(stone, angle, weight, turn) {
   stone.swept = 0;
 }
 
+// The sheet under the stones: friction/curl/sweep multipliers from
+// club.js ICE_SHEETS. Default is honest club ice.
+export const CLUB_ICE = { frictionMul: 1, curlMul: 1, sweepMul: 1 };
+
 // One integration step for every stone. `sweeping` is true while brushes are
 // down in front of the delivered stone: drag drops (the slide stretches) and
 // curl is suppressed (the line straightens) — visibly, while you watch.
+// `ice` is the sheet being played: heavy frost drags, banana-peel ice bends.
 // Returns impact events [{ a, b, force }] for sound and commentary.
-export function stepStones(stones, dt, sweeping, delivered) {
+export function stepStones(stones, dt, sweeping, delivered, ice = CLUB_ICE) {
   const impacts = [];
   for (const s of stones) {
     if (!s.moving || s.out) continue;
     const v = speedOf(s);
     if (v <= 0) { s.moving = false; continue; }
     const isDelivered = s === delivered;
-    const drag = PHYSICS.friction * (isDelivered && sweeping ? PHYSICS.sweepFrictionMul : 1);
-    // Curl: lateral acceleration, gentle early, biting as speed falls off.
+    // Sweeping cuts drag by sweepMul of the sheet: frost rewards brushes,
+    // fast pebble barely notices them.
+    const sweepDrag = 1 - (1 - PHYSICS.sweepFrictionMul) * (ice.sweepMul ?? 1);
+    const drag = PHYSICS.friction * (ice.frictionMul ?? 1) *
+      (isDelivered && sweeping ? sweepDrag : 1);
+    // Curl: lateral acceleration, gentle early, biting as speed falls off,
+    // scaled by how keen this sheet is to bend a stone.
     const bite = Math.min(2.3, Math.max(0.45, 3.4 / Math.max(v, 0.6)));
     const curlMul = isDelivered && sweeping ? PHYSICS.sweepCurlMul : 1;
-    const curl = s.turn * PHYSICS.curlAccel * bite * curlMul;
+    const curl = s.turn * PHYSICS.curlAccel * (ice.curlMul ?? 1) * bite * curlMul;
     const px = -s.vy / v, py = s.vx / v; // left-hand perpendicular of travel
     s.vx += px * curl * dt;
     s.vy += py * curl * dt;
@@ -107,7 +117,7 @@ export function cloneStones(stones) {
 // the AI grades hundreds of candidate shots with it, and the player's dotted
 // predicted line is its trace. `sweepPlan` may request sweeping for the
 // first `sweepUntil` metres of travel, which is how the AI prices a sweep.
-export function simulateShot(stones, team, angle, weight, turn, sweepUntil = 0) {
+export function simulateShot(stones, team, angle, weight, turn, sweepUntil = 0, ice = CLUB_ICE) {
   const sim = cloneStones(stones.filter((s) => !s.out));
   const shot = makeStone(team, SHEET.hackX, 0);
   launch(shot, angle, weight, turn);
@@ -116,7 +126,7 @@ export function simulateShot(stones, team, angle, weight, turn, sweepUntil = 0) 
   const dt = 1 / 120;
   let guard = 0;
   while (anyMoving(sim) && guard++ < 120 * 16) {
-    stepStones(sim, dt, shot.x < sweepUntil, shot);
+    stepStones(sim, dt, shot.x < sweepUntil, shot, ice);
     if (guard % 6 === 0) trace.push({ x: shot.x, y: shot.y });
   }
   trace.push({ x: shot.x, y: shot.y });
@@ -125,7 +135,7 @@ export function simulateShot(stones, team, angle, weight, turn, sweepUntil = 0) 
 
 // Where would a stone of this weight come to rest on empty ice, and how far
 // does it curl getting there? Used for weight labels and AI aim solving.
-export function emptyIceRest(weight, turn) {
-  const { shot } = simulateShot([], 0, 0, weight, turn);
+export function emptyIceRest(weight, turn, ice = CLUB_ICE) {
+  const { shot } = simulateShot([], 0, 0, weight, turn, 0, ice);
   return { x: shot.x, curl: shot.y };
 }

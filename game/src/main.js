@@ -1,13 +1,16 @@
 // main.js — match flow and the state machine that ties the club together:
-// menu, aiming, the slide (with sweeping), the Glacier skip's turn, end
-// scoring with hammer rotation, extra ends, and the trophy. Physics, rules,
-// AI, rendering, input and audio each live in their own file; this one only
-// decides what happens next.
+// the menu (pick a rival skip and an ice sheet, or two-player local, or
+// the brush drills, or browse the clubhouse codex), aiming, the slide
+// (with sweeping), the rival skip's turn, end scoring with hammer
+// rotation, extra ends, drill scoring, and the trophy. Physics, rules,
+// AI, the club roster, rendering, input and audio each live in their own
+// file; this one only decides what happens next.
 
 import { SHEET, TEAMS, WEIGHT, DIFFICULTIES, MATCH } from './config.js';
 import { makeStone, launch, stepStones, anyMoving, simulateShot, speedOf } from './physics.js';
 import { applyRules, scoreEnd, nextHammer, callShot, shotRock, inHouse } from './rules.js';
 import { chooseShot } from './ai.js';
+import { RIVAL_SKIPS, ICE_SHEETS, DRILLS, scoreDrill } from './club.js';
 import { createRenderer, screenToWorld } from './render.js';
 import { createInput, clampWeight } from './input.js';
 import { initAudio, setSlideAudio, clack, scoreChime, releaseWhoosh, toggleMute, isMuted } from './audio.js';
@@ -29,11 +32,23 @@ const game = {
   fastForward: false, shotStone: null, muted: false,
   stats: { takeoutsTried: 0, takeoutsMade: 0, drawsTried: 0, drawsIn: 0, bestEnd: 0 },
   beforeSnapshot: [], touchedInPlay: false, impactCount: 0, replay: null,
+  // Clubhouse choices: who sits in the rival chair, which sheet is under
+  // the stones, and whether a second human takes the blue handle.
+  rivalIdx: 9, sheetIdx: 0, twoPlayer: false,
+  mode: 'match', drillIdx: 0, drillResult: null, drillBest: {},
 };
 let input = null;
 
 function stonesThrown() { return game.thrownBy[0] + game.thrownBy[1]; }
 function firstThrower() { return 1 - game.hammer; }
+function rival() { return RIVAL_SKIPS[game.rivalIdx]; }
+function ice() { return ICE_SHEETS[game.sheetIdx]; }
+// A human throws for team 0 always, and for team 1 in two-player local.
+function humanTurn(team) { return team === 0 || game.twoPlayer; }
+function teamLabel(team) {
+  if (team === 0) return game.twoPlayer ? 'EMBER (P1)' : 'EMBER (you)';
+  return game.twoPlayer ? 'GLACIER (P2)' : rival().name.toUpperCase();
+}
 
 function refreshShotRock() {
   const shot = shotRock(game.stones);
@@ -41,6 +56,8 @@ function refreshShotRock() {
 }
 
 function startMatch() {
+  game.mode = 'match';
+  game.drillResult = null;
   game.scores = [0, 0];
   game.endScores = [[], []];
   game.hammerByEnd = [];
@@ -51,9 +68,14 @@ function startMatch() {
   game.stats = { takeoutsTried: 0, takeoutsMade: 0, drawsTried: 0, drawsIn: 0, bestEnd: 0 };
   startEnd();
   game.banner = {
-    text: game.hammer === 0 ? 'YOU WIN THE TOSS — HAMMER YOURS' : 'GLACIER WINS THE TOSS — HAMMER THEIRS',
+    text: game.hammer === 0 ? 'YOU WIN THE TOSS — HAMMER YOURS'
+      : `${teamLabel(1)} WINS THE TOSS — HAMMER THEIRS`,
     until: game.time + 2.4,
   };
+  game.headline = game.twoPlayer
+    ? `Two-player on ${ice().name} — pass the mouse, share the brushes`
+    : `Ember vs ${rival().name} (${rival().club}) on ${ice().name}`;
+  game.subline = game.twoPlayer ? ice().blurb : `${rival().style} · ${ice().blurb}`;
 }
 
 function startEnd() {
@@ -75,13 +97,14 @@ function nextTurn() {
   }
   game.turnTeam = stonesThrown() % 2 === 0 ? firstThrower() : game.hammer;
   const left = MATCH.stonesPerEnd - game.thrownBy[game.turnTeam];
-  if (game.turnTeam === 0) {
+  if (humanTurn(game.turnTeam)) {
     game.screen = 'aim';
     game.aim = { angle: -game.aim.turn * 0.05, weight: WEIGHT.draw, turn: game.aim.turn };
     const shot = shotRock(game.stones);
-    game.headline = left === 1 && game.hammer === 0
-      ? 'Last rock — the hammer is yours. Make it count.'
-      : `Your shot (${left} stone${left > 1 ? 's' : ''} left this end)`;
+    const who = game.twoPlayer ? `${TEAMS[game.turnTeam].name} to throw` : 'Your shot';
+    game.headline = left === 1 && game.hammer === game.turnTeam
+      ? `Last rock — the hammer is ${game.twoPlayer ? TEAMS[game.turnTeam].name + "'s" : 'yours'}. Make it count.`
+      : `${who} (${left} stone${left > 1 ? 's' : ''} left this end)`;
     game.subline = shot
       ? `${TEAMS[shot.team].name} lying ${shot.count}. Draw, guard, or take it out?`
       : 'house is empty — put one on the button, or guard the front.';
@@ -89,17 +112,18 @@ function nextTurn() {
   } else {
     game.screen = 'aiWait';
     game.aiTimer = 0.85;
-    game.headline = 'Glacier skip is reading the ice…';
+    game.headline = `${rival().name} is reading the ice…`;
     game.subline = game.hammer === 1 && left === 1
       ? 'last rock, hammer theirs — brace yourself'
-      : 'the skip simulates every call before choosing';
+      : `${rival().style} — every call simulated before choosing`;
   }
   refreshShotRock();
 }
 
 function updatePrediction() {
   if (game.screen !== 'aim') return;
-  game.predicted = simulateShot(game.stones, 0, game.aim.angle, game.aim.weight, game.aim.turn);
+  game.predicted = simulateShot(game.stones, game.turnTeam,
+    game.aim.angle, game.aim.weight, game.aim.turn, 0, ice());
 }
 
 function deliver(team, angle, weight, turn, label) {
@@ -116,19 +140,21 @@ function deliver(team, angle, weight, turn, label) {
   game.lastTrace = [{ x: stone.x, y: stone.y }];
   game.screen = 'slide';
   game.aiCall = label || '';
-  game.headline = team === 0 ? 'Away she goes…' : `Glacier calls: ${label}`;
-  game.subline = team === 0
+  game.headline = humanTurn(team) ? 'Away she goes…' : `${rival().name} calls: ${label}`;
+  game.subline = humanTurn(team)
     ? 'hold SPACE or mouse to sweep — stretch it, straighten it'
-    : 'watch the line the skip picked';
+    : `watch the line ${rival().name.split(' ').pop()} picked`;
   releaseWhoosh();
 }
 
 function deliverPlayer() {
-  if (game.screen !== 'aim') return;
+  if (game.screen !== 'aim' || !humanTurn(game.turnTeam)) return;
   initAudio();
-  if (game.aim.weight >= 8.0) game.stats.takeoutsTried++;
-  else if (game.aim.weight < 6.85) game.stats.drawsTried++;
-  deliver(0, game.aim.angle, game.aim.weight, game.aim.turn, '');
+  if (game.mode === 'match' && game.turnTeam === 0) {
+    if (game.aim.weight >= 8.0) game.stats.takeoutsTried++;
+    else if (game.aim.weight < 6.85) game.stats.drawsTried++;
+  }
+  deliver(game.turnTeam, game.aim.angle, game.aim.weight, game.aim.turn, '');
 }
 
 function deliverAI() {
@@ -138,15 +164,59 @@ function deliverAI() {
     stonesLeft: MATCH.stonesPerEnd - game.thrownBy[1],
     hasHammer: game.hammer === 1,
   };
-  const shot = chooseShot(game.stones, 1, ctx, difficulty);
+  const shot = chooseShot(game.stones, 1, ctx, difficulty, Math.random, rival(), ice());
   game.aiSweepPlan = shot.sweep;
+  game.aiSweepEagerness = shot.sweepEagerness;
   deliver(1, shot.angle, shot.weight, shot.turn, shot.label);
+}
+
+// ---- brush drills: one preset position, one delivery, scored 0–100 ----
+function startDrill(idx) {
+  const drill = DRILLS[idx];
+  game.mode = 'drill';
+  game.drillIdx = idx;
+  game.drillResult = null;
+  game.screen = 'aim';
+  game.turnTeam = 0;
+  game.hammer = 0;
+  game.thrownBy = [0, 0];
+  game.brushTrail = [];
+  game.lastTrace = [];
+  game.impactFx = [];
+  game.stones = drill.setup.map(([team, x, y]) => {
+    const s = makeStone(team, x, y);
+    s.rot = (x * 7 + y * 13) % 3;
+    return s;
+  });
+  game.aim = { ...drill.aim };
+  game.headline = `Drill ${idx + 1}/${DRILLS.length}: ${drill.name}`;
+  game.subline = `${drill.brief} (${ice().name} — one stone, make it count)`;
+  refreshShotRock();
+  updatePrediction();
+}
+
+function finishDrill(delivered) {
+  const drill = DRILLS[game.drillIdx];
+  const before = game.beforeSnapshot.map((b) => ({ team: b.stone.team, x: b.x, y: b.y, out: b.out }));
+  const result = scoreDrill(drill, before, game.stones, delivered);
+  game.drillResult = result;
+  const best = game.drillBest[game.drillIdx] || 0;
+  if (result.points > best) game.drillBest[game.drillIdx] = result.points;
+  game.headline = `${drill.name}: ${result.points}/100 ${'★'.repeat(result.stars)}${'☆'.repeat(3 - result.stars)}`;
+  game.subline = result.verdict;
+  if (result.stars === 3) game.banner = { text: 'DRILL MASTERED!', until: game.time + 2 };
+  scoreChime(result.stars, result.points >= 50);
+  game.screen = 'drillDone';
 }
 
 function finishShot() {
   const delivered = game.delivered;
+  // Drills are practice positions: hog/back lines still tidy the sheet,
+  // but the five-rock guard protection does not restore drill targets.
   const rulings = applyRules(
-    game.stones, delivered, stonesThrown(), game.beforeSnapshot, game.touchedInPlay);
+    game.stones, delivered,
+    game.mode === 'drill' ? 99 : stonesThrown(),
+    game.beforeSnapshot, game.touchedInPlay);
   const call = callShot({
     team: delivered.team, before: game.beforeSnapshot, after: game.stones,
     delivered, impacts: game.impactCount,
@@ -169,6 +239,7 @@ function finishShot() {
   refreshShotRock();
   setSlideAudio(0, false);
   game.sweeping = false;
+  if (game.mode === 'drill') { finishDrill(delivered); return; }
   setTimeout(() => { if (!game.frozen) nextTurn(); }, game.fastForward ? 350 : 950);
   game.screen = 'settle';
 }
@@ -204,13 +275,15 @@ function updateSlide(dt) {
   const h = dt / steps;
   for (let i = 0; i < steps; i++) {
     const d = game.delivered;
-    // Glacier sweeps its draws and guards while the stone is still light.
-    if (game.turnTeam === 1 && d && d.moving) {
-      game.sweeping = game.aiSweepPlan && speedOf(d) > 2.4 && d.x < 9;
-    } else if (game.turnTeam === 0) {
+    // The rival sweeps its draws and guards while the stone is still
+    // light; eager sweepers (Ingrid, Marta) brush longer and later.
+    if (!humanTurn(game.turnTeam) && d && d.moving) {
+      const eager = game.aiSweepEagerness ?? 0.6;
+      game.sweeping = game.aiSweepPlan && speedOf(d) > 2.4 - eager && d.x < 6 + eager * 6;
+    } else if (humanTurn(game.turnTeam)) {
       game.sweeping = input.sweeping() && d && d.moving;
     }
-    const impacts = stepStones(game.stones, h, game.sweeping, d);
+    const impacts = stepStones(game.stones, h, game.sweeping, d, ice());
     for (const imp of impacts) {
       if (imp.a === d || imp.b === d) game.touchedInPlay = true;
       game.impactCount++;
@@ -248,7 +321,7 @@ function update(dt) {
 const intents = {
   onMouseMove(x, y) {
     game.hover = { x, y };
-    if (game.screen === 'aim' && game.turnTeam === 0) {
+    if (game.screen === 'aim' && humanTurn(game.turnTeam)) {
       const w = screenToWorld(x, y);
       if (w.x > 3) {
         game.aim.angle = Math.max(-0.17, Math.min(0.17, Math.atan2(w.y, w.x - SHEET.hackX)));
@@ -265,8 +338,17 @@ const intents = {
     if (key === 'm') { game.muted = toggleMute(); return; }
     if (key === 'h') { game.showHelp = !game.showHelp; return; }
     if (game.showHelp) { if (key === 'escape') game.showHelp = false; return; }
+    if (key === 'c' && (game.screen === 'menu' || game.screen === 'clubhouse')) {
+      game.screen = game.screen === 'clubhouse' ? 'menu' : 'clubhouse'; return;
+    }
+    if (key === 'b' && (game.screen === 'menu' || game.screen === 'drills')) {
+      game.screen = game.screen === 'drills' ? 'menu' : 'drills'; return;
+    }
+    if ((game.screen === 'clubhouse' || game.screen === 'drills') && key === 'escape') {
+      game.screen = 'menu'; return;
+    }
     if (key === 'p' || key === 'escape') { game.paused = !game.paused; return; }
-    if (key === 'n') { game.screen = 'menu'; game.headline = 'New match'; game.subline = 'pick a length and step back on the ice'; return; }
+    if (key === 'n') { game.screen = 'menu'; game.mode = 'match'; game.headline = 'New match'; game.subline = 'pick a rival, a sheet, and step back on the ice'; return; }
     if (key === 'f') { game.fastForward = !game.fastForward; return; }
     if (key === 'r' && game.replayData) { game.replay = { ...game.replayData, t: 0 }; return; }
     if (key === 'a') setTurn(1);
@@ -276,6 +358,8 @@ const intents = {
       else if (game.screen === 'menu') { initAudio(); startMatch(); }
       else if (game.screen === 'endSummary') advanceFromSummary();
       else if (game.screen === 'matchEnd') game.screen = 'menu';
+      else if (game.screen === 'drillDone') startDrill((game.drillIdx + 1) % DRILLS.length);
+      else if (game.screen === 'clubhouse' || game.screen === 'drills') game.screen = 'menu';
     }
     if (key === 'enter') {
       if (game.screen === 'menu') { initAudio(); startMatch(); }
@@ -304,6 +388,19 @@ function setTurn(turn) {
 function pressButton(id) {
   if (id.startsWith('ends-')) game.endsTotal = Number(id.slice(5));
   else if (id.startsWith('diff-')) game.difficultyIdx = Number(id.slice(5));
+  else if (id === 'rival-prev') game.rivalIdx = (game.rivalIdx + RIVAL_SKIPS.length - 1) % RIVAL_SKIPS.length;
+  else if (id === 'rival-next') game.rivalIdx = (game.rivalIdx + 1) % RIVAL_SKIPS.length;
+  else if (id.startsWith('rival-')) game.rivalIdx = Number(id.slice(6));
+  else if (id === 'sheet-prev') game.sheetIdx = (game.sheetIdx + ICE_SHEETS.length - 1) % ICE_SHEETS.length;
+  else if (id === 'sheet-next') game.sheetIdx = (game.sheetIdx + 1) % ICE_SHEETS.length;
+  else if (id.startsWith('sheet-')) game.sheetIdx = Number(id.slice(6));
+  else if (id === 'two-player') game.twoPlayer = !game.twoPlayer;
+  else if (id === 'clubhouse') game.screen = 'clubhouse';
+  else if (id === 'drills') game.screen = 'drills';
+  else if (id === 'back-menu') game.screen = 'menu';
+  else if (id.startsWith('drill-')) startDrill(Number(id.slice(6)));
+  else if (id === 'drill-retry') startDrill(game.drillIdx);
+  else if (id === 'drill-next') startDrill((game.drillIdx + 1) % DRILLS.length);
   else if (id === 'start') startMatch();
   else if (id === 'deliver') deliverPlayer();
   else if (id === 'turn-left') setTurn(1);
