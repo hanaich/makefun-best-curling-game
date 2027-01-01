@@ -7,7 +7,9 @@
 You skip **Ember CC** through a whole club: **10 rival skips** on a ladder
 from Pippa Lark to the champion Marta Vane, **6 ice sheets** that each slide
 and curl differently, **12 brush drills** with preset positions scored out
-of 100, **18 named shot calls**, and **2-player local** on one mouse. Every
+of 100, **18 named shot calls**, a **championship bracket** (quarterfinal,
+semifinal, final) with a trophy and career record, a broadcast **house
+cam** with the measure call, and **2-player local** on one mouse. Every
 rival reads the ice and simulates every candidate shot — draws, guards,
 freezes, takeouts, raises — on the real stone physics of the sheet being
 played before calling it, and each calls a different game: Old Tomas Beck
@@ -42,6 +44,16 @@ Four, six or eight ends, extra end if you finish tied.
   best score kept per drill.
 - **2-player local** — toggle on the menu; Ember and Glacier alternate
   stones from the same mouse, hammer and all.
+- **Championship bracket** — ★ run from the menu or clubhouse: quarterfinal
+  vs Ingrid Solberg on Fast Pebble, semifinal vs Cassian Rook on Banana
+  Peel, final vs Marta Vane on the Championship Sheet. Win and advance,
+  lose and the run ends; win the final and lift the trophy. The clubhouse
+  bracket board tracks each round, and the career wall keeps titles,
+  finals, win/loss and which of the ten skips you have beaten.
+- **House cam + measure (V)** — a broadcast inset magnifies the house
+  live while you aim and sweep, with the lying count and the officials'
+  measure in centimetres (or a biter call) under it. Ice spray flies off
+  the brushes, granite chips off collisions, under arena spotlights.
 
 Takeouts and draws are both worth playing: guards protect buried counters,
 the hammer hunts twos, and without it you are hunting steals and blanks.
@@ -70,7 +82,8 @@ mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 | `game/src/rules.js` | scoring, five-rock free-guard rule, hog/back lines, hammer, shot calls |
 | `game/src/ai.js` | the rival skip: candidate menu, position evaluation, personality, execution error |
 | `game/src/club.js` | clubhouse roster: 10 rival skips, 6 ice sheets, 12 brush drills + scoring, 18 shot calls |
-| `game/src/render.js` | sheet, house, stones, brush trail, scoreboard, menu, clubhouse, drills, overlays |
+| `game/src/championship.js` | championship bracket rounds, advancement, career ledger |
+| `game/src/render.js` | sheet, house, stones, brush trail, house-cam inset, scoreboard, menu, clubhouse bracket, drills, trophy |
 | `game/src/input.js` | keyboard + mouse intents, weight language |
 | `game/src/audio.js` | WebAudio synthesis: rumble, clack, swish, chimes |
 | `game/src/shots.js` | staged screenshot scenes (`?shot=cover` etc.) |
