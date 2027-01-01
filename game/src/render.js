@@ -4,14 +4,18 @@
 // curl line while aiming, and a club scoreboard that always shows the end,
 // the hammer and the score. Overlays live here too: the menu (rival ladder
 // and ice-sheet pickers), the clubhouse codex naming every skip, sheet,
-// drill and shot call, the brush-drill board, help, end summary, trophy.
+// drill and shot call with the championship bracket and career wall,
+// the brush-drill board, help, end summary, trophy. A broadcast-style
+// house-cam inset (toggle V) magnifies the house with the measure
+// call, the way television shows the last rock of a final.
 // It reads game state; it never changes it, except publishing the
 // clickable button rectangles for the input layer.
 
 import { SHEET, TEAMS, WEIGHT, DIFFICULTIES } from './config.js';
 import { weightLabel } from './input.js';
-import { shotRock, inHouse } from './rules.js';
+import { shotRock, inHouse, measureCall, distToButton } from './rules.js';
 import { RIVAL_SKIPS, ICE_SHEETS, DRILLS, SHOT_CALLS, clubSummary } from './club.js';
+import { bracketCells, careerLine, beatenCount } from './championship.js';
 
 export const SCALE = 48;                 // pixels per metre, uniform
 const ORIGIN_X = 128;                    // screen x of the hack (world x=0)
@@ -86,6 +90,36 @@ export function createRenderer(canvas) {
     // Timber boards of the club room behind the sheet.
     g.fillStyle = 'rgba(120,82,50,0.16)';
     for (let x = 0; x < 1280; x += 86) g.fillRect(x, 0, 3, 720);
+    // Arena spotlights raking down onto the ice, championship night.
+    for (const sx of [220, 640, 1060]) {
+      const cone = g.createLinearGradient(sx, 0, sx, 520);
+      cone.addColorStop(0, 'rgba(255,236,190,0.13)');
+      cone.addColorStop(1, 'rgba(255,236,190,0)');
+      g.fillStyle = cone;
+      g.beginPath();
+      g.moveTo(sx - 26, 0); g.lineTo(sx + 26, 0);
+      g.lineTo(sx + 210, 520); g.lineTo(sx - 210, 520);
+      g.closePath(); g.fill();
+    }
+    // Crowd silhouettes along the boards, seeded so they sit still.
+    let seed = 987654;
+    const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+    for (const rowY of [118, 500]) {
+      for (let x = 18; x < 1270; x += 17) {
+        const h = 7 + rnd() * 6;
+        g.fillStyle = `rgba(${30 + rnd() * 60},${45 + rnd() * 55},${70 + rnd() * 60},0.55)`;
+        g.beginPath(); g.arc(x + rnd() * 6, rowY - h, 4.6, 0, Math.PI * 2); g.fill();
+        g.fillRect(x - 4 + rnd() * 6, rowY - h + 3, 9, h);
+      }
+    }
+    // Bunting in the two club colours strung over the sheet.
+    for (let i = 0; i < 42; i++) {
+      const x = 30 + i * 30, sag = Math.sin(i / 41 * Math.PI) * 10;
+      g.fillStyle = i % 2 ? 'rgba(46,127,214,0.75)' : 'rgba(226,72,61,0.75)';
+      g.beginPath();
+      g.moveTo(x, 104 + sag); g.lineTo(x + 22, 104 + sag); g.lineTo(x + 11, 122 + sag);
+      g.closePath(); g.fill();
+    }
   }
 
   function drawSheet(game) {
@@ -189,8 +223,14 @@ export function createRenderer(canvas) {
     const team = TEAMS[s.team];
     g.save();
     if (ghost) g.globalAlpha = 0.45;
-    // Shadow, granite body, running band.
-    g.fillStyle = 'rgba(20,40,60,0.30)';
+    // Ice reflection: a soft mirrored sheen under the granite, then
+    // the contact shadow that grounds it on the pebble.
+    const refl = g.createRadialGradient(p.x, p.y + r * 0.55, 2, p.x, p.y + r * 0.55, r * 1.25);
+    refl.addColorStop(0, 'rgba(255,255,255,0.35)');
+    refl.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = refl;
+    g.beginPath(); g.ellipse(p.x, p.y + r * 0.55, r * 1.2, r * 0.55, 0, 0, Math.PI * 2); g.fill();
+    g.fillStyle = 'rgba(20,40,60,0.32)';
     g.beginPath(); g.ellipse(p.x + 3, p.y + 5, r, r * 0.92, 0, 0, Math.PI * 2); g.fill();
     const body = g.createRadialGradient(p.x - r * 0.35, p.y - r * 0.4, r * 0.2, p.x, p.y, r);
     body.addColorStop(0, '#f2f5f7');
@@ -215,6 +255,11 @@ export function createRenderer(canvas) {
     g.fillStyle = '#fff';
     g.beginPath(); g.arc(r * 0.34, 0, 2.6, 0, Math.PI * 2); g.fill();
     g.restore();
+    // Arena-light gloss sweeping the granite shoulder.
+    g.strokeStyle = 'rgba(255,255,255,0.75)'; g.lineWidth = 2.6; g.lineCap = 'round';
+    g.beginPath(); g.arc(p.x, p.y, r * 0.88, Math.PI * 1.08, Math.PI * 1.52); g.stroke();
+    g.fillStyle = 'rgba(255,255,255,0.55)';
+    g.beginPath(); g.ellipse(p.x - r * 0.42, p.y - r * 0.52, r * 0.2, r * 0.1, -0.6, 0, Math.PI * 2); g.fill();
     // Shot rock wears a gold halo so the state of the end reads at a glance.
     if (!ghost && game.shotStone === s) {
       const pulse = 3 + Math.sin(game.time * 4) * 1.6;
@@ -335,6 +380,87 @@ export function createRenderer(canvas) {
     }
   }
 
+  // Ice spray and granite chips: particles main.js spawns on impacts
+  // and while the brushes work, fading as they settle back to the sheet.
+  function drawParticles(game) {
+    for (const pt of game.particles || []) {
+      const age = game.time - pt.at;
+      if (age < 0 || age > pt.life) continue;
+      const p = worldToScreen(pt.x + pt.vx * age, pt.y + pt.vy * age);
+      g.globalAlpha = 0.9 * (1 - age / pt.life);
+      g.fillStyle = pt.colour;
+      g.beginPath(); g.arc(p.x, p.y - age * 14, pt.size, 0, Math.PI * 2); g.fill();
+    }
+    g.globalAlpha = 1;
+  }
+
+  // The house cam: a broadcast inset magnifying the house, its stones
+  // and the measure, pinned over the quiet hack end of the sheet.
+  // Toggle with V; it follows the stones live while you aim or sweep.
+  function drawHouseInset(game) {
+    if (!game.houseCam) return;
+    if (['menu', 'clubhouse', 'drills', 'matchEnd', 'endSummary'].includes(game.screen)) return;
+    const X = 34, Y = 128, W = 368, H = 258;
+    g.fillStyle = 'rgba(6,18,30,0.94)';
+    roundRect(g, X, Y, W, H, 16); g.fill();
+    g.strokeStyle = '#ffd166'; g.lineWidth = 2.5;
+    roundRect(g, X, Y, W, H, 16); g.stroke();
+    text(g, 'HOUSE CAM', X + 18, Y + 24, 19, '#ffd166', 'left', 900);
+    g.fillStyle = '#e2483d';
+    g.beginPath(); g.arc(X + 148, Y + 24, 6, 0, Math.PI * 2); g.fill();
+    text(g, 'LIVE', X + 162, Y + 24, 14, '#ffffff', 'left', 900);
+    const shot = shotRock(game.stones);
+    text(g, shot ? `${TEAMS[shot.team].name} LYING ${shot.count}` : 'HOUSE EMPTY',
+      X + W - 18, Y + 24, 16, '#eaf4fc', 'right', 900);
+    // Magnified house: 1.55x the sheet scale, clipped to the inset —
+    // rings and both teams' stones read whole, not cropped fragments.
+    const cx = X + W / 2, cy = Y + 142, mag = SCALE * 1.55;
+    g.save();
+    roundRect(g, X + 8, Y + 42, W - 16, H - 88, 12); g.clip();
+    g.fillStyle = '#dcebf5'; g.fillRect(X + 8, Y + 42, W - 16, H - 88);
+    for (const [r, colour] of [[SHEET.houseR, '#2e6db4'], [SHEET.ring8R, '#f4f9fd'],
+      [SHEET.ring4R, '#d64541'], [SHEET.buttonR, '#f4f9fd']]) {
+      g.fillStyle = colour;
+      g.beginPath(); g.arc(cx, cy, r * mag, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = 'rgba(20,50,80,0.4)'; g.lineWidth = 2; g.stroke();
+    }
+    g.strokeStyle = 'rgba(70,110,150,0.6)'; g.lineWidth = 2;
+    g.beginPath(); g.moveTo(X + 8, cy); g.lineTo(X + W - 8, cy); g.stroke();
+    g.beginPath(); g.moveTo(cx, Y + 42); g.lineTo(cx, Y + H - 46); g.stroke();
+    // Stones near the house, big enough to read the count at a glance.
+    const near = [...game.stones].filter((s) => !s.out && distToButton(s) < 3.4)
+      .sort((a, b) => b.y - a.y);
+    for (const s of near) {
+      const px = cx + (s.x - SHEET.teeX) * mag;
+      const py = cy - s.y * mag;
+      const r = SHEET.stoneR * mag;
+      g.fillStyle = 'rgba(20,40,60,0.3)';
+      g.beginPath(); g.ellipse(px + 4, py + 6, r, r * 0.9, 0, 0, Math.PI * 2); g.fill();
+      const body = g.createRadialGradient(px - r * 0.35, py - r * 0.4, r * 0.2, px, py, r);
+      body.addColorStop(0, '#f2f5f7'); body.addColorStop(1, '#77858f');
+      g.fillStyle = body;
+      g.beginPath(); g.arc(px, py, r, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = 'rgba(40,55,68,0.6)'; g.lineWidth = 2; g.stroke();
+      g.fillStyle = TEAMS[s.team].colour;
+      g.beginPath(); g.arc(px, py, r * 0.58, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = TEAMS[s.team].dark; g.lineWidth = 2.5; g.stroke();
+      g.save(); g.translate(px, py); g.rotate(s.rot || 0);
+      g.fillStyle = TEAMS[s.team].dark;
+      roundRect(g, -r * 0.52, -r * 0.16, r * 1.04, r * 0.32, r * 0.16); g.fill();
+      g.restore();
+      if (game.shotStone === s) {
+        g.strokeStyle = '#f5b921'; g.lineWidth = 4;
+        g.beginPath(); g.arc(px, py, r + 5, 0, Math.PI * 2); g.stroke();
+      }
+    }
+    g.restore();
+    // Measure line: the officials' call, in centimetres.
+    const measure = measureCall(game.stones);
+    text(g, measure ? measure.text : 'no stone in the house yet',
+      cx, Y + H - 22, 16, measure && measure.close ? '#ffd166' : '#b9d6ec', 'center', 900);
+    text(g, 'V hides', X + W - 14, Y + H - 22, 11, '#7fa6c4', 'right', 700);
+  }
+
   function drawHammerIcon(x, y, colour, scale = 1) {
     g.save(); g.translate(x, y); g.scale(scale, scale); g.rotate(-0.5);
     g.fillStyle = '#a9743f'; g.fillRect(-3, -4, 6, 26);
@@ -344,38 +470,40 @@ export function createRenderer(canvas) {
 
   function drawScoreboard(game) {
     // Club board across the top: end, hammer, score — always on screen.
-    g.fillStyle = 'rgba(10,24,38,0.92)';
-    roundRect(g, 24, 14, 1232, 88, 14); g.fill();
-    g.strokeStyle = 'rgba(150,195,230,0.4)'; g.lineWidth = 1.5;
-    roundRect(g, 24, 14, 1232, 88, 14); g.stroke();
-    text(g, 'THE LAST ROCK', 48, 40, 21, '#ffd166', 'left', 900);
-    text(g, 'curling club championship', 48, 66, 13, '#9fc3de', 'left', 600);
-    // Ember side
-    text(g, game.twoPlayer ? 'EMBER (P1)' : 'EMBER (you)', 330, 36, 16, TEAMS[0].light, 'center', 900);
-    text(g, String(game.scores[0]), 330, 72, 40, '#ffffff', 'center', 900);
-    if (game.hammer === 0) { drawHammerIcon(408, 52, TEAMS[0].colour); text(g, 'HAMMER', 408, 84, 10, '#ffd166', 'center', 900); }
+    g.fillStyle = 'rgba(10,24,38,0.94)';
+    roundRect(g, 24, 10, 1232, 94, 14); g.fill();
+    g.strokeStyle = 'rgba(255,209,102,0.55)'; g.lineWidth = 2;
+    roundRect(g, 24, 10, 1232, 94, 14); g.stroke();
+    text(g, 'THE LAST ROCK', 48, 38, 23, '#ffd166', 'left', 900);
+    text(g, game.championship && game.championship.active
+      ? `championship ${bracketCells(game.championship)[game.championship.round].label.toLowerCase()}`
+      : 'curling club championship', 48, 66, 14, '#9fc3de', 'left', 700);
+    // Ember side: name, then the score huge enough for a thumbnail.
+    text(g, game.twoPlayer ? 'EMBER (P1)' : 'EMBER (you)', 330, 32, 18, TEAMS[0].light, 'center', 900);
+    text(g, String(game.scores[0]), 330, 72, 52, '#ffffff', 'center', 900);
+    if (game.hammer === 0) { drawHammerIcon(412, 48, TEAMS[0].colour, 1.25); text(g, 'HAMMER', 412, 86, 12, '#ffd166', 'center', 900); }
     // Centre: end
-    g.fillStyle = 'rgba(255,209,102,0.14)';
-    roundRect(g, 548, 24, 184, 68, 10); g.fill();
+    g.fillStyle = 'rgba(255,209,102,0.16)';
+    roundRect(g, 540, 18, 200, 78, 10); g.fill();
     text(g, game.mode === 'drill' ? `DRILL ${game.drillIdx + 1} / ${DRILLS.length}`
       : game.extraEnd ? 'EXTRA END' : `END ${game.end} / ${game.endsTotal}`,
-      640, 46, 24, '#ffd166', 'center', 900);
+      640, 44, 30, '#ffd166', 'center', 900);
     const shot = shotRock(game.stones);
-    text(g, shot ? `${TEAMS[shot.team].name} lying ${shot.count}` : 'house is empty',
-      640, 76, 15, '#eaf4fc', 'center', 700);
+    text(g, shot ? `${TEAMS[shot.team].name} LYING ${shot.count}` : 'HOUSE EMPTY',
+      640, 78, 17, '#eaf4fc', 'center', 900);
     // Rival side: the named skip in the chair (or player two).
     const rivalName = game.twoPlayer ? 'GLACIER (P2)'
       : RIVAL_SKIPS[game.rivalIdx ?? 9].name.toUpperCase();
-    text(g, rivalName, 950, 36, 16, TEAMS[1].light, 'center', 900);
-    text(g, String(game.scores[1]), 950, 72, 40, '#ffffff', 'center', 900);
-    if (game.hammer === 1) { drawHammerIcon(872, 52, TEAMS[1].colour); text(g, 'HAMMER', 872, 84, 10, '#ffd166', 'center', 900); }
+    text(g, rivalName, 950, 32, 18, TEAMS[1].light, 'center', 900);
+    text(g, String(game.scores[1]), 950, 72, 52, '#ffffff', 'center', 900);
+    if (game.hammer === 1) { drawHammerIcon(868, 48, TEAMS[1].colour, 1.25); text(g, 'HAMMER', 868, 86, 12, '#ffd166', 'center', 900); }
     // Stones remaining pips under each score.
     for (const team of [0, 1]) {
       const centreX = team === 0 ? 330 : 950;
       for (let i = 0; i < 8; i++) {
         const thrown = i < game.thrownBy[team];
         g.fillStyle = thrown ? 'rgba(255,255,255,0.16)' : TEAMS[team].colour;
-        g.beginPath(); g.arc(centreX - 52 + i * 15, 93, 5, 0, Math.PI * 2); g.fill();
+        g.beginPath(); g.arc(centreX - 52 + i * 15, 99, 3.6, 0, Math.PI * 2); g.fill();
       }
     }
     const sheet = ICE_SHEETS[game.sheetIdx ?? 0];
@@ -389,9 +517,11 @@ export function createRenderer(canvas) {
     roundRect(g, 24, 512, 1232, 194, 14); g.fill();
     g.strokeStyle = 'rgba(150,195,230,0.4)'; g.lineWidth = 1.5;
     roundRect(g, 24, 512, 1232, 194, 14); g.stroke();
-    // Commentary / instruction line.
-    text(g, game.headline, 48, 540, 21, '#ffffff', 'left', 800);
-    text(g, game.subline, 48, 568, 15, '#b9d6ec', 'left', 600);
+    // Commentary / instruction line, broadcast size.
+    text(g, game.headline, 48, 538, 24, '#ffffff', 'left', 900);
+    text(g, game.subline, 48, 568, 16, '#b9d6ec', 'left', 600);
+    text(g, game.houseCam ? 'HOUSE CAM on (V)' : 'house cam off (V)',
+      1232, 538, 13, game.houseCam ? '#ffd166' : '#7fa6c4', 'right', 800);
     if (game.screen === 'aim') drawAimControls(game);
     else if (game.screen === 'slide') drawSlideControls(game);
     else drawIdleControls(game);
@@ -494,7 +624,7 @@ export function createRenderer(canvas) {
     // Two stones flanking the title.
     drawStone({ team: 0, x: 3.4, y: 2.5, rot: 0.4 }, game);
     drawStone({ team: 1, x: 19.4, y: 2.5, rot: -0.5 }, game);
-    text(g, clubSummary(), 640, 198, 16, '#ffd166', 'center', 800);
+    text(g, clubSummary(), 640, 198, 13.5, '#ffd166', 'center', 800);
     text(g, 'Eight stones a side, hammer last, guards protected for five rocks.', 640, 224, 15.5, '#eaf4fc', 'center', 600);
 
     // Rival ladder picker: ten named skips, each calling a different game.
@@ -527,69 +657,103 @@ export function createRenderer(canvas) {
       game.twoPlayer ? '2-PLAYER LOCAL: ON' : '2-PLAYER LOCAL: OFF',
       { active: game.twoPlayer, size: 15 });
 
-    button(game, 'start', 330, 510, 300, 58, 'STEP ON THE ICE', {
+    button(game, 'start', 330, 502, 300, 54, 'STEP ON THE ICE', {
       fill: '#b5342c', stroke: '#ffb3a3', size: 21, colour: '#ffffff',
     });
-    button(game, 'clubhouse', 646, 510, 146, 58, 'CLUBHOUSE (C)', { size: 15 });
-    button(game, 'drills', 804, 510, 146, 58, 'BRUSH DRILLS (B)', { size: 14 });
-    text(g, 'SPACE starts · H how to play · every rival simulates its calls on the real physics',
-      640, 596, 13, '#7fa6c4', 'center', 600);
+    button(game, 'championship', 646, 502, 304, 54, '★ CHAMPIONSHIP RUN', {
+      fill: '#8a6108', stroke: '#ffd166', size: 19, colour: '#ffffff',
+    });
+    button(game, 'clubhouse', 330, 566, 300, 44, 'CLUBHOUSE + BRACKET (C)', { size: 15 });
+    button(game, 'drills', 646, 566, 304, 44, 'BRUSH DRILLS (B)', { size: 15 });
+    text(g, `QF Ingrid → SF Cassian → FINAL Marta · ${careerLine(game.career)}`,
+      640, 628, 13.5, '#ffd166', 'center', 800);
   }
 
-  // The clubhouse codex: every rival, sheet, drill and shot call named on
-  // one board. Clicking a rival or sheet picks it for the next match.
+  // The clubhouse codex: every rival, sheet, drill and shot call named
+  // on one board, the championship bracket beneath them, and the career
+  // wall (titles, finals, skips beaten). Clicking a rival or sheet
+  // picks it for the next match.
   function drawClubhouse(game) {
-    g.fillStyle = 'rgba(5,14,24,0.78)'; g.fillRect(0, 0, 1280, 720);
-    panel(36, 36, 1208, 648);
-    text(g, 'THE CLUBHOUSE', 640, 74, 34, '#ffd166', 'center', 900);
-    text(g, clubSummary(), 640, 104, 16, '#b9d6ec', 'center', 700);
+    g.fillStyle = 'rgba(5,14,24,0.82)'; g.fillRect(0, 0, 1280, 720);
+    panel(36, 28, 1208, 664);
+    text(g, 'THE CLUBHOUSE', 640, 60, 32, '#ffd166', 'center', 900);
+    text(g, `${clubSummary()} · house cam + measure (V)`, 640, 88, 15, '#b9d6ec', 'center', 700);
 
-    // Left: the rival ladder, champion at the bottom.
-    text(g, 'RIVAL SKIPS — click to challenge', 76, 140, 15, '#ffd166', 'left', 900);
+    // Left: the rival ladder, champion at the bottom, beaten skips ticked.
+    text(g, 'RIVAL SKIPS — click to challenge', 76, 118, 15, '#ffd166', 'left', 900);
     RIVAL_SKIPS.forEach((r, i) => {
-      const y = 168 + i * 44;
+      const y = 142 + i * 36;
       const active = i === (game.rivalIdx ?? 9);
       if (active) {
         g.fillStyle = 'rgba(255,209,102,0.14)';
-        roundRect(g, 64, y - 19, 520, 40, 9); g.fill();
+        roundRect(g, 64, y - 16, 520, 33, 9); g.fill();
       }
       g.fillStyle = TEAMS[1].colour;
-      g.beginPath(); g.arc(88, y, 9, 0, Math.PI * 2); g.fill();
-      text(g, `${i + 1}. ${r.name}`, 108, y - 8, 16, active ? '#ffd166' : '#ffffff', 'left', 900);
-      text(g, `${r.club} · ${r.grade} · ${r.style}`, 108, y + 11, 12.5, '#9fc3de', 'left', 600);
-      game.buttons.push({ id: `rival-${i}`, x: 64, y: y - 19, w: 520, h: 40 });
+      g.beginPath(); g.arc(86, y, 8, 0, Math.PI * 2); g.fill();
+      text(g, `${i + 1}. ${r.name}`, 104, y - 7, 15, active ? '#ffd166' : '#ffffff', 'left', 900);
+      text(g, `${r.club} · ${r.grade} · ${r.style}`, 104, y + 10, 11.5, '#9fc3de', 'left', 600);
+      if (game.career && game.career.beaten[i]) {
+        text(g, '✓ BEATEN', 572, y, 12, '#8fd18a', 'right', 900);
+      }
+      game.buttons.push({ id: `rival-${i}`, x: 64, y: y - 16, w: 520, h: 33 });
     });
 
-    // Middle: ice sheets with their slide/curl character.
-    text(g, 'ICE SHEETS — click to play it', 624, 140, 15, '#ffd166', 'left', 900);
+    // Middle: ice sheets with their slide/curl character, then drills.
+    text(g, 'ICE SHEETS — click to play it', 624, 118, 15, '#ffd166', 'left', 900);
     ICE_SHEETS.forEach((s, i) => {
-      const y = 168 + i * 58;
+      const y = 140 + i * 42;
       const active = i === (game.sheetIdx ?? 0);
       if (active) {
         g.fillStyle = 'rgba(255,209,102,0.14)';
-        roundRect(g, 612, y - 22, 292, 52, 9); g.fill();
+        roundRect(g, 612, y - 18, 292, 38, 9); g.fill();
       }
-      text(g, s.name, 628, y - 10, 15.5, active ? '#ffd166' : '#ffffff', 'left', 900);
+      text(g, s.name, 628, y - 8, 14.5, active ? '#ffd166' : '#ffffff', 'left', 900);
       const slide = s.frictionMul < 0.95 ? 'fast slide' : s.frictionMul > 1.08 ? 'heavy slide' : 'true slide';
       const bend = s.curlMul > 1.35 ? 'wild curl' : s.curlMul > 1.1 ? 'keen curl'
         : s.curlMul < 0.7 ? 'barely curls' : 'honest curl';
-      text(g, `${slide} · ${bend}`, 628, y + 10, 12.5, '#9fc3de', 'left', 600);
-      game.buttons.push({ id: `sheet-${i}`, x: 612, y: y - 22, w: 292, h: 52 });
+      text(g, `${slide} · ${bend}`, 628, y + 10, 11.5, '#9fc3de', 'left', 600);
+      game.buttons.push({ id: `sheet-${i}`, x: 612, y: y - 18, w: 292, h: 38 });
     });
-    text(g, 'BRUSH DRILLS', 624, 504, 15, '#ffd166', 'left', 900);
-    text(g, '12 preset positions, one stone each, scored /100:', 624, 526, 12.5, '#eaf4fc', 'left', 600);
+    text(g, 'BRUSH DRILLS — 12 scored /100', 624, 402, 15, '#ffd166', 'left', 900);
     for (let row = 0; row < 4; row++) {
       text(g, DRILLS.slice(row * 3, row * 3 + 3).map((d) => d.name).join(' · '),
-        624, 548 + row * 19, 11.5, '#9fc3de', 'left', 600);
+        624, 426 + row * 19, 11.5, '#9fc3de', 'left', 600);
     }
-    button(game, 'drills', 624, 630, 200, 40, 'OPEN DRILLS (B)', { size: 14 });
 
     // Right: the eighteen shot calls.
-    text(g, 'SHOT CALLS', 940, 140, 15, '#ffd166', 'left', 900);
+    text(g, 'SHOT CALLS', 940, 118, 15, '#ffd166', 'left', 900);
     SHOT_CALLS.forEach(([name], i) => {
-      text(g, `• ${name}`, 940, 166 + i * 25, 14, '#eaf4fc', 'left', 700);
+      text(g, `• ${name}`, 940, 140 + i * 20, 13, '#eaf4fc', 'left', 700);
     });
-    button(game, 'back-menu', 940, 630, 200, 40, 'BACK (ESC)', { size: 15 });
+
+    // Bottom band: the championship bracket and the career wall.
+    g.strokeStyle = 'rgba(255,209,102,0.45)'; g.lineWidth = 1.5;
+    g.beginPath(); g.moveTo(64, 512); g.lineTo(1216, 512); g.stroke();
+    text(g, '★ CHAMPIONSHIP BRACKET', 76, 534, 17, '#ffd166', 'left', 900);
+    text(g, careerLine(game.career), 1204, 534, 14.5, '#eaf4fc', 'right', 800);
+    bracketCells(game.championship).forEach((cell, i) => {
+      const x = 76 + i * 372, y = 550, w = 348, h = 84;
+      const fill = cell.state === 'won' ? 'rgba(64,120,64,0.45)'
+        : cell.state === 'live' ? 'rgba(138,97,8,0.5)'
+        : cell.state === 'lost' ? 'rgba(120,50,45,0.45)' : 'rgba(29,52,72,0.85)';
+      g.fillStyle = fill; roundRect(g, x, y, w, h, 12); g.fill();
+      g.strokeStyle = cell.state === 'live' ? '#ffd166' : 'rgba(160,200,230,0.45)';
+      g.lineWidth = cell.state === 'live' ? 3 : 1.5;
+      roundRect(g, x, y, w, h, 12); g.stroke();
+      text(g, cell.label, x + 16, y + 20, 15, '#ffd166', 'left', 900);
+      text(g, cell.state === 'won' ? `WON ${cell.result.scoreFor}–${cell.result.scoreAgainst} ✓`
+        : cell.state === 'lost' ? `LOST ${cell.result.scoreFor}–${cell.result.scoreAgainst}`
+        : cell.state === 'live' ? 'YOU ARE HERE' : 'TO COME',
+        x + w - 16, y + 20, 13, '#ffffff', 'right', 900);
+      text(g, `vs ${cell.rival}`, x + 16, y + 44, 17, '#ffffff', 'left', 900);
+      text(g, cell.sheet, x + 16, y + 66, 12.5, '#b9d6ec', 'left', 700);
+      if (i < 2) text(g, '›', x + w + 12, y + h / 2, 30, '#ffd166', 'center', 900);
+    });
+    button(game, 'championship', 76, 646, 300, 38, '★ START CHAMPIONSHIP RUN', { size: 14 });
+    button(game, 'drills', 392, 646, 220, 38, 'OPEN DRILLS (B)', { size: 14 });
+    button(game, 'back-menu', 984, 646, 220, 38, 'BACK (ESC)', { size: 14 });
+    text(g, `trophies ${'★'.repeat(Math.min(8, game.career.titles)) || '—'} · skips beaten ${beatenCount(game.career)}/10`,
+      800, 665, 14, '#ffd166', 'center', 800);
   }
 
   // The drill board: twelve named positions, best score kept per drill.
@@ -629,10 +793,12 @@ export function createRenderer(canvas) {
       ['HOG LINE', 'Your stone must cross the far red hog line or it is removed. Through the back line is gone too.'],
       ['KEYS', 'F fast-forward · R replay last shot · P pause · H help · M mute · N new match'],
       ['CLUB', 'C clubhouse codex (10 rival skips, 6 ice sheets, 18 shot calls) · B brush drills (12 scored positions)'],
+      ['HOUSE CAM', 'V toggles the broadcast inset: the house magnified, lying count and the measure in centimetres.'],
+      ['CHAMPIONSHIP', 'Menu ★ run: quarterfinal Ingrid, semifinal Cassian, final Marta — win all three, lift the trophy.'],
       ['2-PLAYER', 'Toggle on the menu: Ember and Glacier both throw from the same mouse, alternating stones.'],
     ];
     lines.forEach(([head, body], i) => {
-      const y = 134 + i * 43;
+      const y = 128 + i * 38;
       text(g, head, 292, y, 15, '#ffd166', 'left', 900);
       text(g, body, 292, y + 20, 14, '#eaf4fc', 'left', 500);
     });
@@ -683,26 +849,67 @@ export function createRenderer(canvas) {
     });
   }
 
+  // The club trophy: a gold cup with two handles, drawn for whoever
+  // lifts it — the championship final gets the full ceremony.
+  function drawTrophy(cx, cy, scale = 1) {
+    g.save(); g.translate(cx, cy); g.scale(scale, scale);
+    const gold = g.createLinearGradient(-40, -60, 40, 40);
+    gold.addColorStop(0, '#ffe9a3'); gold.addColorStop(0.5, '#f5b921');
+    gold.addColorStop(1, '#b97e0a');
+    g.strokeStyle = gold; g.lineWidth = 9;
+    g.beginPath(); g.arc(-52, -34, 24, Math.PI * 0.4, Math.PI * 1.45); g.stroke();
+    g.beginPath(); g.arc(52, -34, 24, -Math.PI * 0.45, Math.PI * 0.6); g.stroke();
+    g.fillStyle = gold;
+    g.beginPath();
+    g.moveTo(-46, -62); g.lineTo(46, -62);
+    g.quadraticCurveTo(44, -6, 12, 8); g.lineTo(8, 30);
+    g.lineTo(-8, 30); g.lineTo(-12, 8);
+    g.quadraticCurveTo(-44, -6, -46, -62);
+    g.closePath(); g.fill();
+    g.fillRect(-30, 30, 60, 10);
+    g.fillStyle = '#8a6108'; g.fillRect(-38, 40, 76, 12);
+    text(g, '★', 0, -34, 34, '#8a6108', 'center', 900);
+    g.restore();
+  }
+
   function drawMatchEnd(game) {
-    g.fillStyle = 'rgba(5,14,24,0.6)'; g.fillRect(0, 0, 1280, 720);
-    panel(250, 130, 780, 460);
+    g.fillStyle = 'rgba(5,14,24,0.62)'; g.fillRect(0, 0, 1280, 720);
+    panel(250, 118, 780, 484);
     const won = game.scores[0] > game.scores[1];
     const rival = RIVAL_SKIPS[game.rivalIdx ?? 9];
-    text(g, game.twoPlayer
-      ? (won ? 'EMBER (P1) TAKE THE CLUB TITLE!' : 'GLACIER (P2) TAKE THE CLUB TITLE!')
-      : won ? `EMBER BEAT ${rival.name.toUpperCase()}!` : `${rival.name.toUpperCase()} KEEPS THE TROPHY`,
-      640, 196, 36, won ? '#ffd166' : '#a9d4ff', 'center', 900);
-    text(g, `final score  ${game.scores[0]} — ${game.scores[1]}`, 640, 240, 22, '#ffffff', 'center', 800);
-    // A little trophy of stacked stones.
-    drawStone({ team: won ? 0 : 1, x: 10.6, y: 2.1, rot: 0.3 }, game);
-    drawStone({ team: won ? 0 : 1, x: 10.6, y: 1.35, rot: -0.4 }, game);
-    drawScoreTable(game, 640, 330);
+    const run = game.championship;
+    const isChampion = !!(run && run.champion && won);
+    const inBracket = !!(run && (run.active || run.champion || run.eliminated) && game.mode === 'championship');
+    text(g, isChampion ? '★ CLUB CHAMPIONS! ★'
+      : game.twoPlayer
+        ? (won ? 'EMBER (P1) TAKE THE CLUB TITLE!' : 'GLACIER (P2) TAKE THE CLUB TITLE!')
+        : won ? `EMBER BEAT ${rival.name.toUpperCase()}!` : `${rival.name.toUpperCase()} KEEPS THE TROPHY`,
+      640, 172, isChampion ? 44 : 34, won ? '#ffd166' : '#a9d4ff', 'center', 900);
+    text(g, isChampion
+      ? `the final: Ember ${game.scores[0]} — ${game.scores[1]} ${rival.name} · ${careerLine(game.career)}`
+      : `final score  ${game.scores[0]} — ${game.scores[1]}`,
+      640, 212, isChampion ? 17 : 22, '#ffffff', 'center', 800);
+    if (won) drawTrophy(640, 292, isChampion ? 1.15 : 0.8);
+    else {
+      drawStone({ team: 1, x: 10.6, y: 2.1, rot: 0.3 }, game);
+      drawStone({ team: 1, x: 10.6, y: 1.35, rot: -0.4 }, game);
+    }
+    drawScoreTable(game, 640, 386);
     const st = game.stats;
     text(g, `takeouts ${st.takeoutsMade}/${st.takeoutsTried} · draws in the house ${st.drawsIn}/${st.drawsTried} · biggest end +${st.bestEnd}`,
-      640, 486, 15, '#9fc3de', 'center', 600);
-    button(game, 'again', 470, 512, 340, 56, 'PLAY ANOTHER MATCH', {
-      fill: '#b5342c', stroke: '#ffb3a3', size: 20, colour: '#ffffff',
-    });
+      640, 500, 15, '#9fc3de', 'center', 600);
+    if (inBracket && run.active && won) {
+      const next = bracketCells(run)[run.round];
+      button(game, 'champ-next', 420, 522, 440, 56,
+        `ADVANCE: ${next.label} vs ${next.rival.toUpperCase()}`, {
+          fill: '#8a6108', stroke: '#ffd166', size: 18, colour: '#ffffff',
+        });
+    } else {
+      button(game, 'again', 470, 522, 340, 56,
+        isChampion ? 'LIFT IT AGAIN — CLUB MENU' : 'PLAY ANOTHER MATCH', {
+          fill: '#b5342c', stroke: '#ffb3a3', size: 19, colour: '#ffffff',
+        });
+    }
   }
 
   // Gold target ring for rest-near drills, so the spot reads at a glance.
@@ -726,7 +933,9 @@ export function createRenderer(canvas) {
     drawBrushTrail(game);
     const sorted = [...game.stones].filter((s) => !s.out).sort((a, b) => a.y - b.y);
     for (const s of sorted) drawStone(s, game);
+    drawParticles(game);
     drawImpactFx(game);
+    drawHouseInset(game);
     if (game.screen === 'aim' && (game.turnTeam === 0 || game.twoPlayer)) {
       drawStone({ team: game.turnTeam, x: SHEET.hackX, y: 0, rot: game.aim.turn * 0.5 }, game);
     }
@@ -735,11 +944,11 @@ export function createRenderer(canvas) {
       g.save(); g.globalAlpha = a;
       g.font = `900 30px ${FONT}`;
       const w = g.measureText(game.banner.text).width + 44;
-      g.fillStyle = 'rgba(10,24,38,0.88)';
-      roundRect(g, 640 - w / 2, 108, w, 42, 21); g.fill();
-      g.strokeStyle = 'rgba(255,209,102,0.7)'; g.lineWidth = 1.5;
-      roundRect(g, 640 - w / 2, 108, w, 42, 21); g.stroke();
-      text(g, game.banner.text, 640, 130, 30, '#ffd166', 'center', 900);
+      g.fillStyle = 'rgba(10,24,38,0.9)';
+      roundRect(g, 640 - w / 2, 444, w, 44, 22); g.fill();
+      g.strokeStyle = '#ffd166'; g.lineWidth = 2;
+      roundRect(g, 640 - w / 2, 444, w, 44, 22); g.stroke();
+      text(g, game.banner.text, 640, 467, 30, '#ffd166', 'center', 900);
       g.restore();
     }
     drawScoreboard(game);

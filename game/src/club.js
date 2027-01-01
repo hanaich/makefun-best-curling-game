@@ -204,5 +204,6 @@ export function scoreDrill(drill, before, stones, delivered) {
 // One line of flavour for the menu/codex: the whole club in a sentence.
 export function clubSummary() {
   return `${RIVAL_SKIPS.length} rival skips · ${ICE_SHEETS.length} ice sheets · ` +
-    `${DRILLS.length} brush drills · ${SHOT_CALLS.length} shot calls · 2-player local`;
+    `${DRILLS.length} brush drills · ${SHOT_CALLS.length} shot calls · ` +
+    `championship bracket · 2-player local`;
 }

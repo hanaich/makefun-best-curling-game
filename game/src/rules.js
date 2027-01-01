@@ -1,6 +1,7 @@
 // rules.js — the rulebook of the sport, kept apart from physics and flow:
 // what counts in the house, the five-rock free-guard rule, hog and back
-// lines, who holds the hammer next end, and what a shot gets called.
+// lines, who holds the hammer next end, the measure/biter call for
+// stones too close to separate by eye, and what a shot gets called.
 
 import { SHEET, MATCH } from './config.js';
 
@@ -86,6 +87,32 @@ export function applyRules(stones, delivered, stonesThrown, before, touchedInPla
     }
   }
   return rulings;
+}
+
+// The measure: when the two best stones belong to opposite teams and
+// sit within a hand-span of each other, the officials come out with
+// the measuring stick. A stone touching the button ring is a "biter".
+// Returns null when the house is empty or one team owns it outright
+// by a clear margin; otherwise the call the broadcast inset shows.
+export function measureCall(stones) {
+  const counting = liveStones(stones).filter(inHouse)
+    .sort((a, b) => distToButton(a) - distToButton(b));
+  if (counting.length === 0) return null;
+  const best = counting[0];
+  const rival = counting.find((s) => s.team !== best.team);
+  const biter = distToButton(best) <= SHEET.buttonR + SHEET.stoneR;
+  if (!rival) {
+    return { team: best.team, marginCm: null, biter, close: false,
+      text: biter ? 'BITER — touching the button!' : 'no measure needed' };
+  }
+  const marginCm = Math.round((distToButton(rival) - distToButton(best)) * 100);
+  const close = marginCm <= 15;
+  return {
+    team: best.team, marginCm, biter, close,
+    text: close ? `MEASURE: closer by ${marginCm} cm`
+      : biter ? 'BITER — touching the button!'
+      : `closer by ${marginCm} cm`,
+  };
 }
 
 // Hammer for the next end: the team that did not score throws last. A blank
